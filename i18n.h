@@ -12,7 +12,7 @@ extern Lang gLang;  // active language (defined in i18n.cpp)
 enum StrId : uint8_t {
   // creature status (statusMsg)
   S_EVOLVING, S_EATING, S_LIKES, S_HUNGRY, S_NEEDS_BATH,
-  S_EXHAUSTED, S_SAD, S_CHUBBY, S_IS_SHINY, S_HAPPY,
+  S_EXHAUSTED, S_SAD, S_CHUBBY, S_IS_SHINY,
   // farewell ceremonies
   S_FAREWELL, S_RUNAWAY, S_GOODBYE,
   // egg
@@ -117,8 +117,7 @@ enum StrId : uint8_t {
   S_WIN_TRAIN_FMT,  // "%s +%u" -- the training a gym win is worth
   S_WIN_MAXED,      // ... or that there is nowhere left to train
   S_CHOOSE_REGION,  // first boot: pick the region your starter comes from
-  S_RETIRE,         // menu row: retire the creature on demand
-  S_RETIRE_Q,       // ...and the confirmation
+  S_RETIRE_Q,       // early retire confirmation
   S_RETIRE_COST,    // what retiring early costs the next creature
   S_EVO_SLOW,       // shown on the card while a creature carries that debt
   S_NEED_PACK,      // region chooser: this region's sprite pack is not on the SD

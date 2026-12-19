@@ -3,7 +3,7 @@
 [![Flash in browser](https://img.shields.io/badge/flash-in%20browser-FF6B00?logo=googlechrome&logoColor=white)](https://theotherlawnchair.github.io/TamaPoke/web/)
 [![MakerWorld](https://img.shields.io/badge/MakerWorld-3D%20case-00AE42?logo=bambulab&logoColor=white)](https://makerworld.com/es/models/2937822-tamapoke-a-pokemon-pokeball-tamagotchi)
 ![Board](https://img.shields.io/badge/board-ESP32--S3%20round%20AMOLED-E7352C?logo=espressif&logoColor=white)
-![Firmware](https://img.shields.io/badge/firmware-v3.31-8A2BE2)
+![Firmware](https://img.shields.io/badge/firmware-v3.32-8A2BE2)
 ![Code](https://img.shields.io/badge/code-MIT-blue)
 ![Languages](https://img.shields.io/badge/languages-8-FFCB05)
 [![Stars](https://img.shields.io/github/stars/TheOtherLawnchair/TamaPoke?style=flat&logo=github&color=yellow)](https://github.com/TheOtherLawnchair/TamaPoke/stargazers)
@@ -38,14 +38,16 @@ Compared to upstream [`crenberries428/TamaPoke`](https://github.com/crenberries4
   - Stripped the QMI8658 accelerometer driver (`imu.h`/`imu.cpp`), gait detector (`steps.h`/`steps.cpp`), curved left-edge step plate & 10,000-step rim arc, daily step milestones/rewards, `STEPS <n>` serial command, and obsolete step strings across all 8 languages.
   - **`Route 1`** in the Jukebox (previously unlocked at 1,000 steps in a day) is now **unlocked from the start**, matching `Title Screen`.
   - **Save-compatible:** Existing NVS saves and `EXPORT`/`IMPORT` backups containing legacy step keys (`stps`, `sday`, `stpc`) load safely and simply ignore them.
-- **Cleaned-up top bar & hamburger menu UX:**
-  - Removed the clock and battery icon from the top line of the main screen, leaving only a compact, centered **`☰` hamburger menu icon** matching the stroke weight of the swipe chevrons.
-  - Inside the hamburger menu, replaced the redundant **Stats** button (already accessible by swiping up) with a live **battery status header** (color-coded battery icon, charging bolt, and percentage).
+- **Cleaned-up home screen & hamburger menu UX:**
+  - Removed the clock and battery icon from the top line of the main screen, leaving only a compact, centered **`☰` hamburger menu icon**.
+  - Put the **Pokémon name alone** on the big header line and moved **`Lv. X`** cleanly to the line below it (removing the redundant `"It's happy"` default text while keeping urgent/transient alerts).
+  - Removed the side and bottom swipe-hint chevrons and Pokéball/diamond subicons so the animated biome scenery shines uninterrupted (all swipe gestures still work identically).
+  - Inside the hamburger menu, replaced the redundant **Stats** button with a live **battery status header** (color-coded icon, charging bolt, and percentage) and removed the scary red **RETIRE** button from below Settings (long-pressing the creature for 3 seconds still brings up release/retire safely).
 - **Endless escalating Speed Dodge Run:**
   - Replaced the short 15-second timed dodge run with an **endless 3-heart arcade run** where boulder speed (`1.0x` → `2.7x`), spawn rate, and double-rock density climb smoothly the further you get.
   - Added **golden bonus orbs (`+5 pts`)** in open lanes for risk-reward weaving, anti-teleport fairness on consecutive double-rock rows, snappier lane switching, and a `0.9 s` post-hit invulnerability window so you can reposition instead of getting combo-hit.
 - **Browser Web Installer & Built-in Assets:**
-  - Live one-click browser installer at **[`https://theotherlawnchair.github.io/TamaPoke/web/`](https://theotherlawnchair.github.io/TamaPoke/web/)** (flashes our `v3.31` firmware without erasing existing saves, and uploads any of the 7 PMD SpriteCollab region sprite packs to the microSD over Web Serial).
+  - Live one-click browser installer at **[`https://theotherlawnchair.github.io/TamaPoke/web/`](https://theotherlawnchair.github.io/TamaPoke/web/)** (flashes our `v3.32` firmware without erasing existing saves, and uploads any of the 7 PMD SpriteCollab region sprite packs to the microSD over Web Serial).
   - **What's built into the firmware vs. microSD:** Game Boy chiptune music (`music.h` + `gbsynth.cpp`), Pokémon cries (`cries.h`), all 7 animated biome backgrounds (`drawScene`), battle backgrounds (`backs.h`), gym badges (`badges.h`), trainer avatars (`avatars.h`), and fonts (`uifont.h`, `cjkfont.h`) are **all compiled directly into the firmware**. Only the animated PMD SpriteCollab Pokémon sprites (`web/sprites-*.pak`, unmodified TPK2 format) are loaded onto the microSD card.
 
 ## Screens
@@ -562,7 +564,7 @@ If one bottoms out it counts as a *slip-up*.
 - 🫧 **Bath** → a foam scene that cleans up the poops.
 
 **Touch gestures:**
-- **Tap the `☰` hamburger icon** (or name band) at the top = the **menu** (live battery status / Pokédex / Jukebox / Settings / Retire). Close it with the CLOSE row, by tapping anywhere outside the panel, or with any swipe.
+- **Tap the `☰` hamburger icon** (or name band) at the top = the **menu** (live battery status / Pokédex / Jukebox / Settings). Close it with the CLOSE row, by tapping anywhere outside the panel, or with any swipe.
 - Tap the creature = pet it (+happiness, bond).
 - Horizontal swipe = open **Party** (right) or **Gyms** (left).
 - Vertical swipe up = open the **creature card** (Profile / Battle / Moves / Medals / Progress; swipe between them; tap the name on Profile to rename).

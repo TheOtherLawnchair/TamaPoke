@@ -1,6 +1,6 @@
 {
   "name": "TamaPoke",
-  "version": "3.31",
+  "version": "3.32",
   "dex_count": 809,
   "new_install_prompt_erase": true,
   "builds": [

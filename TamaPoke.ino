@@ -39,7 +39,7 @@
 
 // Version del firmware. Subir este numero en cada release (y manifest.json para
 // el instalador web). Se muestra en la pantalla de ajustes y por serie al arrancar.
-#define FW_VERSION "3.31"
+#define FW_VERSION "3.32"
 #define PET_CRY_GAP_MS 6000  // minimum time between cries from petting
 
 Arduino_DataBus *bus = new Arduino_ESP32QSPI(
@@ -136,16 +136,15 @@ bool menuOpen = false;
 // Four rows: PARTY and GYMS came out, since a swipe right and a swipe left now
 // reach them directly. Sized to the bezel -- the panel is 320 wide, so 160 from
 // the centre, and sqrt(233^2 - 160^2) = 169 means it can only span y 64..402.
-#define MENU_Y 75
+#define MENU_Y 95
 #define MENU_W 320
-#define MENU_H 326
+#define MENU_H 276
 #define MENU_ROW_H 44
 #define MENU_ROW_GAP 6
-// 6 slots, by name: row 0 is the battery status header, followed by 5 action
-// buttons. At MENU_Y 75 the panel spans 75..401; the round display gives a
-// half-width of 161 at y 401 against the 160 a row needs, so the corners stay
-// on glass. Rows are 44 px, the same height as the gym ladder's.
-enum : uint8_t { MENU_BAT = 0, MENU_DEX, MENU_JUKE, MENU_SETTINGS, MENU_RETIRE, MENU_CLOSE, MENU_ROWS };
+// 5 slots, by name: row 0 is the battery status header, followed by 4 action
+// buttons. Centered vertically at MENU_Y 95 (95..371), well inside the round
+// bezel. Rows are 44 px, the same height as the gym ladder's.
+enum : uint8_t { MENU_BAT = 0, MENU_DEX, MENU_JUKE, MENU_SETTINGS, MENU_CLOSE, MENU_ROWS };
 #define MENU_ROW_Y(i) (MENU_Y + 16 + (i) * (MENU_ROW_H + MENU_ROW_GAP))
 
 // The jukebox, from the menu. Songs in JUKE_ORDER, JUKE_PER_PAGE to a page;
@@ -1994,10 +1993,6 @@ void onTap(int16_t x, int16_t y) {
       if (i == MENU_DEX) { galleryOpen = true; galleryPick = true; galleryPage = 0; rpickPage = 0; galleryDetail = 0; galleryDirty = true; }
       else if (i == MENU_JUKE) { openJukebox(); }
       else if (i == MENU_SETTINGS) { openClock(); }
-      else if (i == MENU_RETIRE) {
-        if (!pet.canRetireNow()) { sfxPlay(SFX_DENY); return; }
-        choiceKind = 3; choiceUntil = millis() + 12000;
-      }
       return;                                     // MENU_CLOSE: just shut
     }
     return;
@@ -3992,8 +3987,11 @@ void render() {
     const DexEntry &d = DEX_TBL[pet.speciesId];
     char name[28];
     const char *base = pet.nick[0] ? pet.nick : d.name;
-    snprintf(name, sizeof(name), T(S_NAME_FMT), pet.shiny ? "*" : "", base, pet.level());
-    drawHeader(name, gNight ? UI_INK_NIGHT : nameOnSky(d.accent), statusMsg());
+    snprintf(name, sizeof(name), "%s%s", pet.shiny ? "*" : "", base);
+    char lvl[16];
+    snprintf(lvl, sizeof(lvl), T(S_LVL_FMT), pet.level());
+    const char *st = statusMsg();
+    drawHeader(name, gNight ? UI_INK_NIGHT : nameOnSky(d.accent), (st && st[0]) ? st : lvl);
     drawStreakBadge();
     drawPet();
     drawEatFood();
@@ -4003,7 +4001,6 @@ void render() {
     gfx->fillRect(0, 312, 466, 154, gNight ? UI_BG_NIGHT : UI_BG_DAY);
     drawBars();
     drawButtons();
-    drawUpHint();
     drawCelebration();
     if (pet.wantEvolveButton()) drawEvolveButton();        // red CTA: evolve
     else if (pet.canRunawayNow()) drawRunawayButton();     // gloomy CTA: runaway (neglect)
@@ -7309,7 +7306,6 @@ static void menuRowLabel(int i, char *out, size_t n) {
     case MENU_DEX: snprintf(out, n, T(S_POKEDEX_FMT), pet.registeredCount(), DEX_COUNT); break;
     case MENU_JUKE: snprintf(out, n, "%s", T(S_JUKEBOX)); break;
     case MENU_SETTINGS: snprintf(out, n, "%s", T(S_SETTINGS)); break;
-    case MENU_RETIRE: snprintf(out, n, "%s", T(S_RETIRE)); break;
     default: snprintf(out, n, "%s", T(S_CLOSE)); break;
   }
 }
@@ -7373,12 +7369,10 @@ void drawMenu() {
   for (int i = MENU_DEX; i < MENU_ROWS; i++) {
     int y = MENU_ROW_Y(i);
     bool close = (i == MENU_CLOSE);
-    bool dead = (i == MENU_RETIRE && !pet.canRetireNow());   // an egg or a companion
-    bool retire = (i == MENU_RETIRE && !dead);               // destructive: red, white text
     gfx->fillRoundRect(MENU_X + 18, y, MENU_W - 36, MENU_ROW_H, 12,
-                       retire ? UI_BAR_BAD : close || dead ? UI_TRACK_TEXT : UI_BG_DAY);
+                       close ? UI_TRACK_TEXT : UI_BG_DAY);
     gfx->drawRoundRect(MENU_X + 18, y, MENU_W - 36, MENU_ROW_H, 12, UI_INK);
-    uiText(rowFont, CX, uiMidY(rowFont, y, MENU_ROW_H), lbls[i], retire ? UI_WHITE : UI_INK, 1);
+    uiText(rowFont, CX, uiMidY(rowFont, y, MENU_ROW_H), lbls[i], UI_INK, 1);
   }
 }
 
@@ -7884,61 +7878,14 @@ void galleryTap(int16_t x, int16_t y) {
   galleryPmd.load(dex, pet.isShinyRegistered(dex));
 }
 
-// Edge hints for the two horizontal swipes off the main screen: right opens the
-// party (pokeball), left opens the gym ladder (badge). Shown only while the
-// swipe is actually allowed -- onSwipe() refuses it during a ceremony, a
-// pending confirm and the starter choice -- and nudged back and forth so they
-// read as a gesture rather than decoration.
-static void drawSwipeHints() {
-  if (pet.ceremony || confirmUntil || pet.awaitingStarter()) return;
-  const int cy = 233;
-  const int nudge = ((millis() / 500) % 2) ? 3 : 0;
-  uint16_t ink = inkColor();
-  int lx = 12 + nudge;                       // party: swipe RIGHT, chevron points right
-  for (int k = 0; k < 2; k++) {              // two passes = a 2 px stroke
-    gfx->drawLine(lx + k, cy - 10, lx + 8 + k, cy, ink);
-    gfx->drawLine(lx + 8 + k, cy, lx + k, cy + 10, ink);
-  }
-  gfx->fillCircle(lx + 6, cy + 24, 7, UI_WHITE);      // pokeball
-  gfx->drawCircle(lx + 6, cy + 24, 7, ink);
-  gfx->drawFastHLine(lx - 1, cy + 24, 14, ink);
-  gfx->fillCircle(lx + 6, cy + 24, 2, ink);
-  int rx = 454 - nudge;                      // gym: swipe LEFT, chevron points left
-  for (int k = 0; k < 2; k++) {
-    gfx->drawLine(rx - k, cy - 10, rx - 8 - k, cy, ink);
-    gfx->drawLine(rx - 8 - k, cy, rx - k, cy + 10, ink);
-  }
-  int bx = rx - 6, by = cy + 24;                      // badge
-  gfx->fillTriangle(bx, by - 8, bx - 7, by, bx + 7, by, UI_BAR_WARN);
-  gfx->fillTriangle(bx, by + 8, bx - 7, by, bx + 7, by, UI_BAR_WARN);
-  gfx->drawLine(bx, by - 8, bx + 7, by, ink);
-  gfx->drawLine(bx + 7, by, bx, by + 8, ink);
-  gfx->drawLine(bx, by + 8, bx - 7, by, ink);
-  gfx->drawLine(bx - 7, by, bx, by - 8, ink);
-}
-
-// Compact hamburger menu icon centred at the top (matches the 2 px chevron weight).
+// Compact hamburger menu icon centred at the top of the screen.
 static void drawMenuHint() {
   if (pet.ceremony || confirmUntil || pet.awaitingStarter()) return;
   const int w = 16, x = CX - w / 2, y = 23;
   for (int i = 0; i < 3; i++) gfx->fillRoundRect(x, y + i * 5, w, 2, 1, inkColor());
 }
 
-// Swipe UP opens the creature's card. Drawn AFTER the lower panel (which paints
-// over everything below y 312) and only where onSwipeV() allows it: a creature,
-// not an egg, with no dialog or food picker open. Nudges upward like the side hints.
-void drawUpHint() {
-  if (pet.isEgg() || pet.ceremony || confirmUntil || feedMenuUntil || pet.awaitingStarter()) return;
-  const int cx = CX, cy = 448 - (((millis() / 500) % 2) ? 3 : 0);
-  uint16_t ink = inkColor();
-  for (int k = 0; k < 2; k++) {
-    gfx->drawLine(cx - 10, cy + 8 + k, cx, cy + k, ink);
-    gfx->drawLine(cx, cy + k, cx + 10, cy + 8 + k, ink);
-  }
-}
-
 void drawHeader(const char *name, uint16_t nameColor, const char *msg) {
-  drawSwipeHints();
   drawMenuHint();
   uiTextFit(UIF_BIG, CX, 48 + 21, name, nameColor, 1, 270);
   uiTextFit(UIF_SMALL, CX, 84 + 14, msg, inkColor(), 1, 320);
@@ -8619,7 +8566,7 @@ const char *statusMsg() {
   if (pet.joy < 25) return T(S_SAD);
   if (pet.weight > 60) return T(S_CHUBBY);
   if (pet.shiny && pet.ageMinutes < 15) return T(S_IS_SHINY);
-  return T(S_HAPPY);
+  return "";
 }
 
 // draws an n x n pixel map scaled; silhouette=true paints it in ink
