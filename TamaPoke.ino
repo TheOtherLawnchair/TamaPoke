@@ -335,10 +335,10 @@ uint32_t btlWinUntil = 0;   // the win screen is up
 // "no gating, attrition is the gate" rule -- with both ladders level-capped,
 // nothing stopped you opening with Lance and simply losing, which read as a
 // dead end rather than a challenge.
-// dodge run (trains SPEED). spdPts is what trains and what the record keeps;
-// spdHits is how many rows were dodged. The rest of its state sits with the game.
+// endless dodge run (trains SPEED). spdPts is what trains and what the record
+// keeps; spdHits is how many rows were dodged. The rest of its state sits with the game.
 bool spdOpen = false;
-uint32_t spdUntil = 0, spdOverUntil = 0;
+uint32_t spdOverUntil = 0;
 uint16_t spdHits = 0, spdPts = 0;
 uint8_t spdGain = 0;
 bool spdNewHi = false;
@@ -6312,58 +6312,92 @@ void renderPlayer() {
 // The pet runs up the screen and rows of boulders come down three lanes. Tap a
 // lane to move there; each row leaves at least one lane free, so a row is always
 // dodgeable and the skill is how fast you read it and get across. The pace
-// climbs over the session. A crash stuns the pet for 0.4 s (it cannot
-// switch lanes, and cannot be hit again) and breaks the streak.
+// ---------- endless dodge run (trains SPEED) ----------
+// Three lanes, boulders rolling down at an ever-faster pace. Endless: you have
+// SPD_HEARTS lives and keep going until you lose them all (or swipe away).
+// Every row leaves at least one lane open; double-rock rows grow more frequent
+// as dodges climb, and golden star orbs appear in open lanes for bonus points.
+// Taking a hit costs 1 heart, briefly stuns (0.2 s), and grants 0.9 s of
+// invulnerability so you can reposition instead of getting combo-killed.
 
-#define SPD_MS 15000UL
+#define SPD_HEARTS 3
 #define SPD_LANE_DX 95        // lane spacing, px
 #define SPD_TOP 112           // where a row appears
 #define SPD_PET_Y 372         // the pet's feet
 #define SPD_HIT_TOP 300       // a row can hit the pet between these
 #define SPD_HIT_BOT 366
 #define SPD_HIT_DX 36         // lane centre to pet centre that counts as a hit
-#define SPD_STUN_MS 400
+#define SPD_STUN_MS 200
+#define SPD_INVULN_MS 900
+#define SPD_ORB_PTS 5
 #define SPD_MAXROWS 8
 
-struct SpdRow { float y; uint8_t mask; bool live; bool done; };
+struct SpdRow { float y; uint8_t mask; int8_t orb; bool live; bool done; bool orbDone; };
 SpdRow spdRows[SPD_MAXROWS];
 float spdPetX = 233;
-uint8_t spdLane = 1, spdStreak = 0;
-uint32_t spdLastMs = 0, spdNextSpawn = 0, spdStunUntil = 0, spdCrashAt = 0;
+uint8_t spdLane = 1, spdStreak = 0, spdMisses = 0;
+int8_t spdLastOnlyOpen = -1;
+uint32_t spdLastMs = 0, spdNextSpawn = 0, spdStunUntil = 0, spdInvulnUntil = 0, spdCrashAt = 0;
+uint32_t spdOrbAt = 0;
+int16_t spdOrbX = 233;
 float spdScroll = 0;
 
 static int spdLaneX(int lane) { return CX + (lane - 1) * SPD_LANE_DX; }
 
-// px per ms, and the gap between rows: both tighten over the session
-static float spdProgress(uint32_t now) {
-  float p = 1.0f - (float)(spdUntil > now ? spdUntil - now : 0) / SPD_MS;
-  return p < 0 ? 0 : (p > 1 ? 1 : p);
+// Smooth asymptotic escalation driven by rows dodged: 0.0 at start, 0.5 at 18
+// dodges, 0.75 at 54 dodges, approaching 1.0 forever without overflowing.
+static float spdDifficulty() { return (float)spdHits / (spdHits + 18.0f); }
+float spdSpeed() { return 0.19f + 0.32f * spdDifficulty(); }
+uint32_t spdInterval() {
+  float d = spdDifficulty();
+  return (uint32_t)(1050.0f - 690.0f * d) + random(90);
 }
-static float spdSpeed(uint32_t now) { return 0.16f + 0.14f * spdProgress(now); }
-static uint32_t spdInterval(uint32_t now) {
-  return (uint32_t)(1250 - 350 * spdProgress(now)) + random(100);
+
+static void spdEndRun(uint32_t now) {
+  if (spdOverUntil) return;
+  spdNewHi = (spdPts > pet.spdHi);
+  spdGain = pet.trainSpeed(spdPts);
+  sfxPlay(spdNewHi ? SFX_MEDAL : SFX_PLAY);
+  spdOverUntil = now + 3500;
 }
 
 void spdSpawnRow(uint32_t now) {
   for (int i = 0; i < SPD_MAXROWS; i++) {
     if (spdRows[i].live) continue;
-    // one lane is always left open; sometimes a second one is too
-    uint8_t open = 1 << random(3);
-    uint8_t mask = 7 & ~open;
-    if (random(100) < 70) {                            // usually only one lane is blocked
-      uint8_t second = 1 << random(3);
-      mask &= ~(second == open ? (7 & ~open & -(7 & ~open)) : second);
+    float d = spdDifficulty();
+    // Double-rock probability climbs from 25% at start toward 75% at high speed.
+    int twoPct = 25 + (int)(50.0f * d);
+    bool twoRocks = (random(100) < twoPct);
+    int openIdx = random(3);
+    // Avoid unfair 0 <-> 2 double-rock teleport walls once pace picks up.
+    if (twoRocks && spdLastOnlyOpen >= 0 && spdHits >= 6 && abs(openIdx - spdLastOnlyOpen) == 2) {
+      openIdx = 1;
     }
-    spdRows[i] = { (float)SPD_TOP, mask, true, false };
+    uint8_t openBit = 1 << openIdx;
+    uint8_t mask = 7 & ~openBit;
+    if (!twoRocks) {                                    // single rock: open a second lane
+      int other = (openIdx + 1 + random(2)) % 3;
+      mask &= ~(1 << other);
+      spdLastOnlyOpen = -1;
+    } else {
+      spdLastOnlyOpen = (int8_t)openIdx;
+    }
+    // ~35% of rows place a golden bonus orb in a random open lane
+    int8_t orb = -1;
+    if (random(100) < 35) {
+      int openLanes[3], nOpen = 0;
+      for (int l = 0; l < 3; l++) if (!(mask & (1 << l))) openLanes[nOpen++] = l;
+      if (nOpen) orb = (int8_t)openLanes[random(nOpen)];
+    }
+    spdRows[i] = { (float)SPD_TOP, mask, orb, true, false, false };
     break;
   }
-  spdNextSpawn = now + spdInterval(now);
+  spdNextSpawn = now + spdInterval();
 }
 
 void startSpeedGame() {
   if (pet.isEgg() || pet.sleeping || pet.ceremony) return;
   spdOpen = true;
-  spdUntil = millis() + SPD_MS;
   spdOverUntil = 0;
   spdHits = 0;
   spdPts = 0;
@@ -6373,22 +6407,25 @@ void startSpeedGame() {
   spdLane = 1;
   spdPetX = spdLaneX(1);
   spdStreak = 0;
-  spdStunUntil = spdCrashAt = 0;
+  spdMisses = 0;
+  spdLastOnlyOpen = -1;
+  spdStunUntil = spdInvulnUntil = spdCrashAt = spdOrbAt = 0;
   spdScroll = 0;
   spdLastMs = millis();
-  spdNextSpawn = millis() + 600;
+  spdNextSpawn = millis() + 550;
 }
 
 // one step of the run to time `now`: pace, the pet sliding to its lane, rows
-// falling, hits and dodges. The renderer calls this; so does the test.
+// falling, orb pickups, hits and dodges. The renderer calls this; so does the test.
 void spdStep(uint32_t now) {
+  if (spdOverUntil) return;
   uint32_t dt = now - spdLastMs;
   if (dt > 120) dt = 120;
   spdLastMs = now;
-  float v = spdSpeed(now);
+  float v = spdSpeed();
   spdScroll += v * dt;
 
-  float k = dt / 110.0f;                       // slide across a lane in ~110 ms
+  float k = dt / 85.0f;                        // snappy lane switch (~85 ms)
   if (k > 1) k = 1;
   spdPetX += (spdLaneX(spdLane) - spdPetX) * k;
 
@@ -6400,24 +6437,39 @@ void spdStep(uint32_t now) {
       for (int l = 0; l < 3; l++) {
         if (!(r.mask & (1 << l))) continue;
         if (fabsf(spdPetX - spdLaneX(l)) < SPD_HIT_DX) {
-          // a row that lands on a stunned pet is absorbed: no second stun, but
-          // it is not a free dodge either
-          if (now >= spdStunUntil) {
-            spdStunUntil = now + SPD_STUN_MS;
-            spdCrashAt = now;
-            sfxPlay(SFX_HIT);
-          }
           r.done = true;
           spdStreak = 0;
+          // During invulnerability a row is absorbed: no second heart lost,
+          // and no free dodge points either.
+          if (now >= spdInvulnUntil) {
+            spdMisses++;
+            spdStunUntil = now + SPD_STUN_MS;
+            spdInvulnUntil = now + SPD_INVULN_MS;
+            spdCrashAt = now;
+            sfxPlay(SFX_HIT);
+            if (spdMisses >= SPD_HEARTS) {
+              spdEndRun(now);
+              return;
+            }
+          }
           break;
         }
       }
     }
+    if (r.orb >= 0 && !r.orbDone && r.y >= SPD_HIT_TOP && r.y <= SPD_HIT_BOT) {
+      if (fabsf(spdPetX - spdLaneX(r.orb)) < SPD_HIT_DX + 6) {
+        r.orbDone = true;
+        spdPts += SPD_ORB_PTS;
+        spdOrbAt = now;
+        spdOrbX = (int16_t)spdLaneX(r.orb);
+        sfxPlay(SFX_HEART);
+      }
+    }
     if (!r.done && r.y > SPD_HIT_BOT) {        // went by without touching it
       r.done = true;
-      uint8_t bonus = spdStreak / 3;           // a clean streak pays more
-      if (bonus > 2) bonus = 2;
-      spdPts += 3 + bonus;
+      uint8_t bonus = spdStreak / 5;           // clean streaks ramp up to +4
+      if (bonus > 4) bonus = 4;
+      spdPts += 2 + bonus;
       spdHits++;
       spdStreak++;
       sfxPlay(SFX_TAP);
@@ -6430,15 +6482,15 @@ void spdStep(uint32_t now) {
 // a tap anywhere in a lane's third of the panel sends the pet there
 void spdTap(int16_t x, int16_t y) {
   uint32_t now = millis();
-  if (spdOverUntil || now >= spdUntil || now < spdStunUntil) return;
+  if (spdOverUntil || now < spdStunUntil) return;
   spdLane = x < CX - SPD_LANE_DX / 2 ? 0 : (x > CX + SPD_LANE_DX / 2 ? 2 : 1);
 }
 
-static void spdDrawPet(int cx, int groundY, bool stunned, uint32_t now) {
-  if (stunned && ((now / 90) & 1)) return;     // blink while stunned
+static void spdDrawPet(int cx, int groundY, bool hurt, bool blink, uint32_t now) {
+  if (blink && ((now / 90) & 1)) return;       // blink while invulnerable
   if (pmd.loaded) {
     float dx = spdLaneX(spdLane) - spdPetX;
-    uint8_t act = stunned && pmd.has(PMD_HURT) ? PMD_HURT
+    uint8_t act = hurt && pmd.has(PMD_HURT) ? PMD_HURT
                 : dx > 6 ? PMD_WALKR : dx < -6 ? PMD_WALKL : PMD_IDLE;
     if (!pmd.has(act)) act = PMD_IDLE;
     drawPmdAct(act, cx, groundY, now, true, false, 3);
@@ -6472,6 +6524,19 @@ static void spdDrawRock(int cx, float y, uint16_t ink) {
   gfx->fillRoundRect(cx + w / 6, top + h / 2, w / 3, h / 3, 4, C565(0x66, 0x5d, 0x56));
 }
 
+// golden bonus orb in an open lane: pulsing star-gem that rewards weaving
+static void spdDrawOrb(int cx, float y, uint32_t now, uint16_t ink) {
+  float t = (y - SPD_TOP) / (float)(SPD_HIT_BOT - SPD_TOP);
+  if (t < 0) t = 0;
+  if (t > 1) t = 1;
+  int r = 10 + (int)(7 * t) + (((now / 140) & 1) ? 1 : 0);
+  int cy = (int)y;
+  gfx->fillCircle(cx, cy, r + 2, ink);
+  gfx->fillCircle(cx, cy, r, C565(0xff, 0xb8, 0x20));
+  gfx->fillCircle(cx, cy, r * 2 / 3, C565(0xff, 0xe8, 0x6a));
+  gfx->fillCircle(cx - r / 4, cy - r / 4, r / 3, UI_WHITE);
+}
+
 void renderSpeed() {
   uint32_t now = millis();
   drawGameScene();
@@ -6497,17 +6562,8 @@ void renderSpeed() {
     return;
   }
 
-  // session over?
-  if (now >= spdUntil) {
-    spdNewHi = (spdPts > pet.spdHi);
-    spdGain = pet.trainSpeed(spdPts);
-    sfxPlay(spdNewHi ? SFX_MEDAL : SFX_PLAY);
-    spdOverUntil = now + 3500;
-    gfx->flush();
-    return;
-  }
-
   spdStep(now);
+  if (spdOverUntil) { gfx->flush(); return; }
 
   // the track: three lanes, dashed dividers scrolling with the pace
   uint16_t road = night ? C565(0x16, 0x1c, 0x30) : C565(0xa9, 0xb4, 0xb0);
@@ -6532,27 +6588,43 @@ void renderSpeed() {
     if (!r.live) continue;
     for (int l = 0; l < 3; l++)
       if (r.mask & (1 << l)) spdDrawRock(spdLaneX(l), r.y, ink);
+    if (r.orb >= 0 && !r.orbDone) spdDrawOrb(spdLaneX(r.orb), r.y, now, ink);
   }
 
-  bool stunned = now < spdStunUntil;
-  spdDrawPet((int)spdPetX, SPD_PET_Y, stunned, now);
+  bool hurt = now < spdStunUntil;
+  bool blink = now < spdInvulnUntil;
+  spdDrawPet((int)spdPetX, SPD_PET_Y, hurt, blink, now);
   if (spdCrashAt && now - spdCrashAt < 350) {   // crash ring
     int rad = 24 + (int)((now - spdCrashAt) / 6);
     gfx->drawCircle((int)spdPetX, SPD_PET_Y - 40, rad, UI_BAR_BAD);
     gfx->drawCircle((int)spdPetX, SPD_PET_Y - 40, rad + 1, UI_BAR_BAD);
   }
+  if (spdOrbAt && now - spdOrbAt < 450) {       // rising +5 gold pickup toast
+    int age = (int)(now - spdOrbAt);
+    char ob[8];
+    snprintf(ob, sizeof(ob), "+%u", (unsigned)SPD_ORB_PTS);
+    uiText(UIF_BIG, spdOrbX, SPD_PET_Y - 56 - age / 10, ob, C565(0xff, 0xd9, 0x4a), 1);
+  }
 
+  // HUD: speed multiplier (left), score (centre), streak bonus (right), hearts (below)
   char b[12];
+  int spd10 = (int)(spdSpeed() / 0.19f * 10.0f + 0.5f);
+  snprintf(b, sizeof(b), "%d.%dx", spd10 / 10, spd10 % 10);
+  uiText(UIF_SMALL, CX - 92, 54, b, ink, 1);
+
   snprintf(b, sizeof(b), "%u", spdPts);
   uiText(UIF_BIG, CX, 58, b, ink, 1);
-  uint8_t bonus = spdStreak / 3 > 2 ? 2 : spdStreak / 3;
+
+  uint8_t bonus = spdStreak / 5 > 4 ? 4 : spdStreak / 5;
   if (bonus) {                                  // the streak bonus in force
     snprintf(b, sizeof(b), "+%u", bonus);
     uiText(UIF_BIG, CX + 90, 58, b, C565(0xff, 0xb0, 0x40), 1);
   }
-  uint32_t left = (spdUntil > now) ? (spdUntil - now + 999) / 1000 : 0;
-  snprintf(b, sizeof(b), "%us", (unsigned)left);
-  uiText(UIF_SMALL, CX, 90, b, ink, 1);
+  for (int i = 0; i < SPD_HEARTS; i++) {
+    int hx = CX + (i - 1) * 28;
+    if (i < SPD_HEARTS - spdMisses) drawHeartShape(hx, 82, 4);
+    else gfx->drawCircle(hx, 86, 5, UI_TRACK_TEXT);
+  }
   gfx->flush();
 }
 
@@ -7845,11 +7917,11 @@ static void drawSwipeHints() {
   gfx->drawLine(bx - 7, by, bx, by - 8, ink);
 }
 
-// Hamburger menu icon centred at the top of the screen.
+// Compact hamburger menu icon centred at the top (matches the 2 px chevron weight).
 static void drawMenuHint() {
   if (pet.ceremony || confirmUntil || pet.awaitingStarter()) return;
-  const int w = 22, x = CX - w / 2, y = 22;
-  for (int i = 0; i < 3; i++) gfx->fillRoundRect(x, y + i * 6, w, 3, 1, inkColor());
+  const int w = 16, x = CX - w / 2, y = 23;
+  for (int i = 0; i < 3; i++) gfx->fillRoundRect(x, y + i * 5, w, 2, 1, inkColor());
 }
 
 // Swipe UP opens the creature's card. Drawn AFTER the lower panel (which paints
@@ -8505,7 +8577,7 @@ void drawSnore() {
 
 // One heart of half-width 2r centred on x, drawn from two lobes and a point, with
 // a dark rim so it reads on any background and a glint like the bubbles have.
-static void drawHeartShape(int x, int y, int r) {
+void drawHeartShape(int x, int y, int r) {
   const uint16_t rim = C565(0x5a, 0x10, 0x28), fill = C565(0xff, 0x5c, 0x7c);
   for (int pass = 0; pass < 2; pass++) {
     int rr = pass ? r : r + 1;

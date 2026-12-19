@@ -178,9 +178,10 @@ struct BraceAtk { unsigned int impact; unsigned short flight; unsigned char zone
 extern BraceAtk braceAtk[];
 extern unsigned char braceZone[2], braceStreak; extern unsigned int braceRaisedAt[2];
 extern unsigned char gameScore, gameMisses;
-struct SpdRow { float y; unsigned char mask; bool live; bool done; };
+struct SpdRow { float y; unsigned char mask; signed char orb; bool live; bool done; bool orbDone; };
 extern SpdRow spdRows[];
-extern float spdPetX; extern unsigned char spdLane, spdStreak; extern unsigned short spdPts;
+extern float spdPetX; extern unsigned char spdLane, spdStreak, spdMisses; extern unsigned short spdPts, spdHits;
+extern uint32_t spdNextSpawn;
 void startBath();
 extern uint32_t bathUntil;
 void setup();
@@ -399,11 +400,12 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
   else if (!strcmp(screen, "gymshard")) { gymOpen = true; gymHard = true; pet.badgesHard = 0x03; }
   else if (!strcmp(screen, "speed")) {
     startSpeedGame();
-    // a frozen mid-run: rows at three depths so the shot shows the perspective
-    spdRows[0] = { 150.f, 0b011, true, false };
-    spdRows[1] = { 250.f, 0b110, true, false };
-    spdRows[2] = { 335.f, 0b101, true, false };
-    spdLane = 1; spdPetX = 233; spdPts = 12; spdStreak = 6;
+    // a frozen mid-run: rows at three depths + a golden bonus orb + 2/3 hearts
+    spdRows[0] = { 150.f, 0b011, 2, true, false, false };
+    spdRows[1] = { 235.f, 0b101, 1, true, false, false };
+    spdRows[2] = { 335.f, 0b101, -1, true, false, false };
+    spdLane = 1; spdPetX = 233; spdHits = 14; spdPts = 38; spdStreak = 7; spdMisses = 1;
+    spdNextSpawn = millis() + 60000;
   }
   else if (!strcmp(screen, "sack")) { startSack(); }
   else if (!strcmp(screen, "brace")) {

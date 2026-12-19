@@ -196,13 +196,14 @@ Needs drain at half the old rate: the full step lands every 2nd minute (`DRAIN_E
   **3**, plus +1 per 4 clean blocks in a row (max +2). From halfway in, some attacks come
   (about 1 in 4) as a pair from two sides, 0.38 s apart. The pace climbs (flight time
   1.25 s → 1.0 s). A hit costs a heart, four end the run. Tapping the top quits and keeps what was earned.
-- 🎯 **Dodge run:** a 15 s run that trains **SPEED**. Rows of boulders come down three
-  lanes; tap a third of the panel to send the pet to that lane. Every row leaves at
-  least one lane open. Each row dodged is **3 pts**, with a streak bonus of +1 per 3
-  clean rows (max +2). The pace climbs from 0.16 to 0.30 px/ms and the gap between rows
-  shrinks from ~1.3 s to ~0.95 s; about 70 % of rows block a single lane. A crash stuns the pet for 0.4 s (no lane changes,
-  and rows landing on it count for nothing) and breaks the streak. 2 points = 1 training
-  pt, cap +18/session (about 9 clean rows).
+- 🎯 **Dodge run:** an endless escalating run that trains **SPEED**. Rows of boulders come
+  down three lanes; tap a third of the panel to dodge, and weave into golden star orbs
+  for **+5 bonus pts**. Every row leaves at least one lane open, with anti-teleport fairness
+  on consecutive double-rock rows. Each row dodged is **2 pts** plus a streak bonus (+1 per
+  5 clean rows, max +4). Speed, spawn rate, and double-rock density climb smoothly as dodges
+  increase. You have **3 hearts** (a crash costs 1 heart, briefly stuns for 0.2 s, and grants
+  0.9 s of invulnerability); losing all 3 hearts (or swiping away) banks your score (2 points
+  = 1 training pt, cap +18/session).
 - 🥊 **Training bag:** a 10 s timing game that trains **STRENGTH** (3 points = 1 training
   pt, cap +18/session), and tires it. The bag swings like a pendulum, speeding up from
   a 1.5 s to a 1.0 s period, and only a tap as it crosses the line scores: **PERFECT**
