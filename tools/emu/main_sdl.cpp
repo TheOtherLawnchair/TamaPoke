@@ -215,7 +215,6 @@ static void writePPM(const char *path) {
 }
 
 static int g_shotHour = -1;   // --hour h: photograph at that hour of the day
-static int g_shotSteps = -1;  // --steps n: photograph with n steps walked today
 static int g_shotLang = -1;   // --lang n: photograph in another language
 
 void drawSplash();
@@ -224,7 +223,6 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
   if (!strcmp(screen, "splash")) { drawSplash(); writePPM(out); return 0; }   // the boot title card
   if (g_shotLang >= 0) setLang((Lang)g_shotLang);
   if (g_shotHour >= 0) { rtcSetEpoch(1767225600UL + g_shotHour * 3600UL); pet.lastSeenEpoch = rtcEpoch(); }
-  if (g_shotSteps >= 0) pet.setStepsToday((uint32_t)g_shotSteps);
   for (int i = 0; i < 4; i++) loop();          // let the sketch settle
   bool firstBoot = !strcmp(screen, "starter") || !strcmp(screen, "starterj") ||
                    !strcmp(screen, "region");
@@ -237,7 +235,7 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
   }
   // dbgHatchAs() clears starterPick, so hatching here would skip the very
   // screen the first-boot shots are trying to photograph.
-  if (pet.isEgg() && !firstBoot && strcmp(screen, "egg")) pet.dbgHatchAs(dex, false);
+  if (pet.isEgg() && !firstBoot && strcmp(screen, "egg") && strcmp(screen, "jukebox_fresh")) pet.dbgHatchAs(dex, false);
   if (lvl > 0) pet.ageMinutes = (uint32_t)(lvl - 1) * MINUTES_PER_LEVEL;
   if (iv >= 0) {
     pet.ivAtk = pet.ivDef = pet.ivSpe = pet.ivHp = iv;
@@ -247,7 +245,7 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
   // It started firing for every shot once dex_moves.py gained the cheap early
   // attacks, because a creature now genuinely has moves waiting.
   while (pet.hasLearnOffer()) pet.declineLearn();
-  if (g_shotSteps >= 0 || g_shotHour >= 0 || !strcmp(screen, "main") || !strncmp(screen, "eat", 3)) {  // let the medal toast expire: it would cover the plate
+  if (g_shotHour >= 0 || !strcmp(screen, "main") || !strncmp(screen, "eat", 3)) {  // let the medal toast expire
     emuSetTimeScale(5000);
     uint32_t t0 = millis();
     while (millis() - t0 < 4000) {}
@@ -282,6 +280,7 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
   else if (!strcmp(screen, "menu"))    menuOpen = true;
   else if (!strcmp(screen, "train"))   trainOpen = true;
   else if (!strcmp(screen, "jukebox")) { pet.tunes = 0x01F9; openJukebox(); audioPlayTrack(TUNE_PALLET); }
+  else if (!strcmp(screen, "jukebox_fresh")) { openJukebox(); }
   else if (!strcmp(screen, "jukebox2")) { pet.tunes = 0x01F9; openJukebox(); jukePage = 1; }
   else if (!strcmp(screen, "dance"))   { audioPlayTrack(TUNE_PALLET); pet.musicOn = true; usleep(300000); }
   else if (!strcmp(screen, "moves"))   { cardOpen = true; cardPage = 2; }
@@ -474,7 +473,6 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[i], "--dex") && i + 1 < argc) shotDex = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--lang") && i + 1 < argc) g_shotLang = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--hour") && i + 1 < argc) g_shotHour = atoi(argv[++i]);
-    else if (!strcmp(argv[i], "--steps") && i + 1 < argc) g_shotSteps = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--sprites") && i + 1 < argc) emuSetSpriteDir(argv[++i]);
     else if (!strcmp(argv[i], "--wipe")) { remove(save); }
   }

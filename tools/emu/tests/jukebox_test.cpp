@@ -63,13 +63,14 @@ int main(){
   // ---- unlocks, from a fresh player ----
   pet.checkTunes(false);
   ck(pet.tuneUnlocked(TUNE_TITLE), "the title screen is free from the start");
+  ck(pet.tuneUnlocked(TUNE_ROUTE1), "Route 1 is free from the start");
   ck(!pet.tuneUnlocked(TUNE_PALLET), "Pallet Town waits for a hatch");
   pet.dbgHatchAs(4, false);
   pet.dbgTick();
   ck(pet.tuneUnlocked(TUNE_PALLET), "hatching unlocks Pallet Town");
   ck(pet.tuneToast() && pet.tuneToastId == TUNE_PALLET, "...and announces it");
   ck(!pet.tuneUnlocked(TUNE_GYM) && !pet.tuneUnlocked(TUNE_LAVENDER) &&
-     !pet.tuneUnlocked(TUNE_CENTER) && !pet.tuneUnlocked(TUNE_ROUTE1),
+     !pet.tuneUnlocked(TUNE_CENTER),
      "nothing else is unlocked yet");
 
   // ---- the screen: reached from the menu ----
@@ -77,8 +78,10 @@ int main(){
   onTap(233, MENU_JUKE_Y);
   ck(jukeOpen && on("jukebox"), "the JUKEBOX menu row opens the jukebox");
   // page 0 is TITLE, PALLET, ROUTE1, CENTER, LAVENDER
-  onTap(233, rowY(2));
+  onTap(233, rowY(3));
   ck(audioCurrentTrack() == 0xFF, "a locked row plays nothing");
+  onTap(233, rowY(2));
+  ck(audioCurrentTrack() == TUNE_ROUTE1, "Route 1 plays from the start");
   onTap(233, rowY(1));
   ck(audioCurrentTrack() == TUNE_PALLET, "an unlocked row plays its song");
   onTap(233, rowY(0));
@@ -141,10 +144,6 @@ int main(){
   ck(pet.tuneUnlocked(TUNE_TRN) && !pet.tuneUnlocked(TUNE_WILD), "four badges unlock the trainer theme, not yet the wild one");
   pet.bestStreak = 3; pet.dbgTick();
   ck(pet.tuneUnlocked(TUNE_CENTER), "a 3-day streak unlocks the Pokemon Center");
-  pet.setStepsToday(1000); pet.dbgTick();
-  ck(pet.tuneUnlocked(TUNE_ROUTE1), "1000 steps in a day unlocks Route 1");
-  pet.setStepsToday(0); pet.dbgTick();
-  ck(pet.tuneUnlocked(TUNE_ROUTE1), "and it stays unlocked when the steps reset");
   pet.lastEnd = CER_FAREWELL; pet.dbgTick();
   ck(pet.tuneUnlocked(TUNE_LAVENDER), "a goodbye unlocks Lavender Town");
 

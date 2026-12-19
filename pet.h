@@ -50,7 +50,7 @@ enum : uint8_t { SLEEP_NONE = 0, SLEEP_AUTO, SLEEP_PLAYER };
 // How each jukebox song is earned. ONE table (tuneRule() in pet.cpp) answers
 // both "is it unlocked" and, through the UI, "what does it take" -- the hint on
 // a locked row reads the same rule the unlock checks, so they cannot disagree.
-enum : uint8_t { TRULE_FREE = 0, TRULE_BADGES, TRULE_HATCH, TRULE_GOODBYE, TRULE_STREAK, TRULE_STEPS };
+enum : uint8_t { TRULE_FREE = 0, TRULE_BADGES, TRULE_HATCH, TRULE_GOODBYE, TRULE_STREAK };
 struct TuneRule { uint8_t kind; uint16_t n; };
 const TuneRule &tuneRule(uint8_t t);
 static_assert(TUNE_COUNT <= 16, "Pet::tunes needs a bit per song");
@@ -477,30 +477,8 @@ public:
   // further down.
   void saveNow();
 
-  // Steps walked today. Player-wide like the streak: newEgg() leaves it alone.
-  // Stored with the day it belongs to rather than cleared by a timer, so it also
-  // resets correctly when the board was off across midnight. The day is today(),
-  // which follows the RTC, so the turn happens within ~30 s of 00:00.
-  uint32_t stepCount = 0;
-  uint32_t stepDay = 0;
-  uint16_t stepsUnsaved = 0;
-  uint32_t stepsToday() const { return stepDay == today() ? stepCount : 0; }
-  void addSteps(uint32_t n);
-  void setStepsToday(uint32_t n);   // debug/console: sets today's total outright
-  // Walking pays the pet at STEP_MS[]: a snack and joy, then joy, energy and bond,
-  // then at the daily goal a training point (through rewardTraining(), so the IV
-  // ceiling holds) on top of joy and bond. Each milestone pays once a day;
-  // stepClaim remembers which, tied to stepDay. Returns the highest milestone
-  // paid by this call (1-based), 0 if none. Nothing pays while an egg waits.
-  uint8_t stepClaim = 0;
-  uint32_t stepToastUntil = 0;
-  uint16_t stepToastSteps = 0;
-  uint8_t claimSteps();
-  bool stepToast() const { return millis() < stepToastUntil; }
-
   // Jukebox songs the player has earned, a bit per TUNE_*. Player-wide like the
-  // badges, so newEgg() must never clear it; and once earned a song stays,
-  // even if what earned it (today's steps, say) later lapses.
+  // badges, so newEgg() must never clear it; and once earned a song stays.
   uint16_t tunes = 0;
   bool tuneUnlocked(uint8_t t) const { return t < TUNE_COUNT && ((tunes >> t) & 1); }
   bool tuneEarned(uint8_t t) const;   // does the player meet tuneRule(t) right now

@@ -32,8 +32,6 @@
 #include "pet.h"
 #include "sdmon.h"
 #include "rtcbat.h"
-#include "imu.h"
-#include "steps.h"
 #include "i18n.h"
 #include "logo.h"
 #include "uifont.h"
@@ -801,7 +799,6 @@ void setup() {
   rtcBegin();
   batBegin();
   pwrSetup();
-  imuBegin();
   uint32_t e = rtcEpoch();
   if (e == 0) {
     rtcSetEpoch(1767225600UL);  // blank RTC: seed (the absolute time does not matter,
@@ -841,15 +838,6 @@ void ensureMon() {
 void loop() {
   uint32_t now = millis();
   pet.update(now);
-
-  // Steps are sampled on every pass, screen on or off: a board in a pocket is
-  // the case this exists for. A render frame is ~100 ms, so samples arrive
-  // unevenly; StepDetector takes the timestamp and does not care.
-  static StepDetector stepper;
-  float ax, ay, az;
-  if (imuReadAccel(ax, ay, az)) pet.addSteps(stepper.feed(ax, ay, az, now));
-  uint8_t stepMs = pet.claimSteps();   // a milestone reached pays once a day
-  if (stepMs) sfxPlay(stepMs >= STEP_MS_COUNT ? SFX_MEDAL : SFX_HEART);
 
   // The link is pumped here rather than from the LAN screen, because it has to
   // keep running through the battle too: linkNowPoll() drains what the radio
@@ -1028,14 +1016,6 @@ void handleSerial() {
     pet.ageMinutes = (uint32_t)(want - 1) * MINUTES_PER_LEVEL;
     pet.saveNow();
     Serial.printf("lvl=%u\n", pet.level());
-  } else if (line.startsWith("STEPS ")) {
-    // STEPS <n>: sets today's step count, to see the plate without a walk
-    long want = line.substring(6).toInt();
-    if (want < 0) want = 0;
-    if (want > STEP_MAX) want = STEP_MAX;
-    pet.setStepsToday((uint32_t)want);
-    pet.saveNow();
-    Serial.printf("steps=%lu\n", (unsigned long)pet.stepsToday());
   } else if (line.startsWith("ENE ")) {
     // ENE <0-100>: sets energy, e.g. to clear the >= 40 evolution gate
     long want = line.substring(4).toInt();
@@ -2366,7 +2346,7 @@ static void drawMoon(int cx, int cy, uint16_t sky) {
 // ground cracks, a small SLUGMA crawling far back, faceted boulders and a charred
 // dead tree. The cone sits left of centre so its plume stays clear of the sun and
 // moon (upper right). Keep the ground's lower left clear: poops land there (see
-// drawPoops). The step counter covers the far left, the HUD everything below ~310.
+// drawPoops). The HUD covers everything below ~310.
 
 // Cheap deterministic noise 0..255: fixed per (a, seed), so edges never shimmer.
 static int volNoise(int a, int seed) {
@@ -2754,7 +2734,7 @@ static void drawBeach(uint32_t now, bool night, int h, uint16_t top, uint16_t bo
 // BEEDRILL and CATERPIE, two big trees on the right that sway, ferns and mushrooms on the ground, leaves
 // drifting down by day and fireflies by night. The big trees stay right of the
 // pet and below the sun and moon; the lower left is bare (poops land there, see
-// drawPoops) and the step counter covers the far left.
+// drawPoops).
 // Tree-line layer: a mix of spiky pines and rounded leafy crowns, the kind and
 // height fixed per x so nothing flickers. Crowns are two overlapping circles on
 // a filled base; pines are single triangles.
@@ -4020,7 +4000,6 @@ void render() {
     drawEatFood();
     drawBath();
     drawPoops();
-    drawStepPlate();
     // lower panel: clean base for bars and buttons over the landscape
     gfx->fillRect(0, 312, 466, 154, gNight ? UI_BG_NIGHT : UI_BG_DAY);
     drawBars();
@@ -4968,156 +4947,6 @@ void clockTap(int16_t x, int16_t y) {
         return;
       }
     }
-  }
-}
-
-// The band between radii r0 and r1, from a0 to a1 degrees above the panel's
-// 9 o'clock point, as a strip of triangles. The panel is round, so a plate that
-// follows its edge fits where a rectangle would clip.
-static void fillArcBand(int r0, int r1, float a0, float a1, uint16_t col) {
-  const float RAD = 3.14159265f / 180.0f, STEP = 2.0f;
-  for (float a = a0; a < a1; a += STEP) {
-    float b = (a + STEP < a1) ? a + STEP : a1;
-    float ca = cosf(a * RAD), sa = sinf(a * RAD), cb = cosf(b * RAD), sb = sinf(b * RAD);
-    int ox0 = CX - (int)(r1 * ca), oy0 = CY - (int)(r1 * sa);
-    int ix0 = CX - (int)(r0 * ca), iy0 = CY - (int)(r0 * sa);
-    int ox1 = CX - (int)(r1 * cb), oy1 = CY - (int)(r1 * sb);
-    int ix1 = CX - (int)(r0 * cb), iy1 = CY - (int)(r0 * sb);
-    gfx->fillTriangle(ox0, oy0, ix0, iy0, ox1, oy1, col);
-    gfx->fillTriangle(ix0, iy0, ix1, iy1, ox1, oy1, col);
-  }
-}
-
-// Text and shapes that follow the plate's arc. The 4-bit UI font cannot rotate,
-// so a glyph is drawn by inverse mapping: every screen pixel in its rotated
-// bounding box is taken back into glyph space and the glyph's alpha is sampled
-// there (bilinear), then blended over what is already on the panel. `t` is the
-// reading direction and `n` the glyph's up; (ox, oy) is the glyph's baseline
-// origin.
-// (the alpha callbacks return 0..15, and 0 outside the glyph)
-
-struct ArcGlyphCtx { const UiFont *f; const UiGlyph *g; };
-static uint8_t arcGlyphA(const void *ctx, int i, int j) {
-  const ArcGlyphCtx *c = (const ArcGlyphCtx *)ctx;
-  if (i < 0 || j < 0 || i >= c->g->w || j >= c->g->h) return 0;
-  int n = j * c->g->w + i;
-  return (c->f->bits[c->g->off + (n >> 1)] >> ((n & 1) ? 0 : 4)) & 15;
-}
-
-// a footprint pointing along +x: a heel, a gap, and a rounded sole, 22 x 11
-static uint8_t arcFootA(const void *, int i, int j) {
-  if (i >= 0 && i <= 3 && j >= 3 && j <= 7) return 15;                       // heel
-  float dx = (i - 15.0f) / 6.8f, dy = (j - 5.0f) / 5.2f;                    // sole
-  return (dx * dx + dy * dy <= 1.0f) ? 15 : 0;
-}
-
-static void arcSplat(float ox, float oy, float tx, float ty, float nx, float ny,
-                     int w, int h, int xo, int yo, uint8_t (*alpha)(const void *, int, int), const void *ctx,
-                     uint16_t color) {
-  float minX = 1e9f, maxX = -1e9f, minY = 1e9f, maxY = -1e9f;
-  for (int k = 0; k < 4; k++) {
-    float gx = xo + ((k & 1) ? w : 0), gy = yo + ((k & 2) ? h : 0);
-    float X = ox + gx * tx - gy * nx, Y = oy + gx * ty - gy * ny;
-    if (X < minX) minX = X;
-    if (X > maxX) maxX = X;
-    if (Y < minY) minY = Y;
-    if (Y > maxY) maxY = Y;
-  }
-  const uint16_t *fb = gfx->getFramebuffer();
-  const int fr = color >> 11, fg = (color >> 5) & 63, fbl = color & 31;
-  for (int Y = (int)minY - 1; Y <= (int)maxY + 1; Y++) {
-    if (Y < 0 || Y >= LCD_HEIGHT) continue;
-    for (int X = (int)minX - 1; X <= (int)maxX + 1; X++) {
-      if (X < 0 || X >= LCD_WIDTH) continue;
-      float vx = X + 0.5f - ox, vy = Y + 0.5f - oy;
-      float si = (vx * tx + vy * ty) - xo - 0.5f;       // back into glyph pixels
-      float sj = -(vx * nx + vy * ny) - yo - 0.5f;
-      int i0 = (int)floorf(si), j0 = (int)floorf(sj);
-      float fi = si - i0, fj = sj - j0;
-      float a = alpha(ctx, i0, j0) * (1 - fi) * (1 - fj) + alpha(ctx, i0 + 1, j0) * fi * (1 - fj) +
-                alpha(ctx, i0, j0 + 1) * (1 - fi) * fj + alpha(ctx, i0 + 1, j0 + 1) * fi * fj;
-      int ai = (int)(a + 0.5f);
-      if (ai <= 0) continue;
-      if (ai > 15) ai = 15;
-      uint16_t bg = fb[(size_t)Y * LCD_WIDTH + X], c = color;
-      if (ai < 15) {
-        int r = (bg >> 11) + (fr - (bg >> 11)) * ai / 15;
-        int gg = ((bg >> 5) & 63) + (fg - ((bg >> 5) & 63)) * ai / 15;
-        int b = (bg & 31) + (fbl - (bg & 31)) * ai / 15;
-        c = (uint16_t)(r << 11 | gg << 5 | b);
-      }
-      gfx->drawPixel(X, Y, c);
-    }
-  }
-}
-
-// Today's steps, on a quarter-ring plate hugging the left edge above the party
-// chevron. A footprint trail and then the number run CLOCKWISE along the plate's
-// arc, each character turned to follow it (bottom to top on this side, tops
-// facing outward); the arc along the rim fills toward STEP_GOAL and turns gold
-// when it is met. No label text: a footprint says "steps" in every language
-// without a row in the string table.
-void drawStepPlate() {
-  const float A0 = 8.0f, A1 = 40.0f;     // degrees above 9 o'clock, bottom to top
-  const int R_IN = 172, R_OUT = 234;
-  uint32_t steps = pet.stepsToday();
-  uint16_t ink = inkColor();
-  fillArcBand(R_IN, R_OUT, A0, A1, gNight ? C565(0x1c, 0x26, 0x44) : UI_WHITE);
-
-  // outline: the inner arc and the two radial edges (the outer one is the panel's own)
-  const float RAD = 3.14159265f / 180.0f;
-  int px = 0, py = 0;
-  for (float a = A0; a <= A1 + 0.1f; a += 2.0f) {
-    int x = CX - (int)(R_IN * cosf(a * RAD)), y = CY - (int)(R_IN * sinf(a * RAD));
-    if (a > A0) gfx->drawLine(px, py, x, y, ink);
-    px = x; py = y;
-  }
-  const float edges[2] = {A0, A1};
-  for (int i = 0; i < 2; i++) {
-    float c = cosf(edges[i] * RAD), sn = sinf(edges[i] * RAD);
-    gfx->drawLine(CX - (int)(R_IN * c), CY - (int)(R_IN * sn),
-                  CX - (int)(R_OUT * c), CY - (int)(R_OUT * sn), ink);
-  }
-
-  // progress along the rim
-  const float P0 = A0 + 4.0f, P1 = A1 - 4.0f;
-  fillArcBand(224, 232, P0, P1, UI_TRACK_TEXT);
-  uint32_t capped = steps > STEP_GOAL ? STEP_GOAL : steps;
-  float pe = P0 + (P1 - P0) * capped / STEP_GOAL;
-  if (pe > P0 + 0.5f) fillArcBand(224, 232, P0, pe, steps >= STEP_GOAL ? UI_BAR_WARN : UI_BAR_OK);
-
-  // the content, centred on the plate: two footprints, a gap, then the digits.
-  // `s` is the distance along the path at the centre radius.
-  const float R_MID = 196.0f, R_BASE = 188.0f;   // path centre, and the digits' baseline
-  const int ICON_W = 30, GAP = 8;
-  char str[8];
-  snprintf(str, sizeof(str), "%lu", (unsigned long)steps);
-  int digitsW = uiTextWidth(UIF_SMALL, str);
-  float totalDeg = (ICON_W + GAP + digitsW) / R_MID / RAD;
-  float phi0 = (A0 + A1) / 2.0f - totalDeg / 2.0f;     // where the path starts
-
-  for (int f = 0; f < 2; f++) {                          // the footprint trail, toes outward
-    float sd = 8.0f + f * 14.0f;                         // each foot's middle along the path
-    float phi = (phi0 + sd / R_MID / RAD) * RAD;
-    float r = R_MID + (f ? -4.0f : 4.0f);                // staggered, like a walking pair
-    float tx = sinf(phi), ty = -cosf(phi), nx = -cosf(phi), ny = -sinf(phi);
-    float cx = CX - r * cosf(phi), cy = CY - r * sinf(phi);
-    // the bitmap points along +x, so make x the outward direction (n) and its
-    // up the opposite of the tangent: a pure rotation, no mirroring
-    arcSplat(cx - 11 * nx, cy - 11 * ny, nx, ny, -tx, -ty, 22, 11, 0, -5, arcFootA, nullptr, ink);
-  }
-
-  float s = ICON_W + GAP;
-  for (const char *c = str; *c; c++) {
-    if (*c < 32 || *c >= 127) continue;
-    const UiGlyph &g = UIF_SMALL.g[*c - 32];
-    float phi = (phi0 + (s + g.adv / 2.0f) / R_MID / RAD) * RAD;   // the glyph's middle
-    float tx = sinf(phi), ty = -cosf(phi), nx = -cosf(phi), ny = -sinf(phi);
-    float ox = CX - R_BASE * cosf(phi) - (g.adv / 2.0f) * tx;
-    float oy = CY - R_BASE * sinf(phi) - (g.adv / 2.0f) * ty;
-    ArcGlyphCtx ctx = { &UIF_SMALL, &g };
-    arcSplat(ox, oy, tx, ty, nx, ny, g.w, g.h, g.xo, g.yo, arcGlyphA, &ctx, ink);
-    s += g.adv;
   }
 }
 
@@ -7472,7 +7301,6 @@ static void jukeHint(uint8_t t, char *out, size_t n) {
     case TRULE_HATCH:   snprintf(out, n, "%s", T(S_TRULE_HATCH)); break;
     case TRULE_GOODBYE: snprintf(out, n, "%s", T(S_TRULE_GOODBYE)); break;
     case TRULE_STREAK:  snprintf(out, n, T(S_TRULE_STREAK_FMT), r.n); break;
-    case TRULE_STEPS:   snprintf(out, n, T(S_TRULE_STEPS_FMT), r.n); break;
     default: out[0] = 0; break;
   }
 }
@@ -8725,11 +8553,6 @@ const char *statusMsg() {
     static char tuneBuf[40];
     snprintf(tuneBuf, sizeof(tuneBuf), T(S_NEW_TUNE_FMT), tuneName(pet.tuneToastId));
     return tuneBuf;
-  }
-  if (pet.stepToast()) {                  // a step milestone has just paid
-    static char stepBuf[24];
-    snprintf(stepBuf, sizeof(stepBuf), T(S_STEP_GOAL_FMT), pet.stepToastSteps);
-    return stepBuf;
   }
   if (pet.showHeart()) return T(S_LIKES);
   if (pet.fullness < 25) return T(S_HUNGRY);

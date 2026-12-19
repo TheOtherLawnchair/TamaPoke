@@ -1,5 +1,4 @@
 #include "pet.h"
-#include "steps.h"
 #include "avatars.h"
 #include "dex.h"
 #include "moves.h"
@@ -51,7 +50,7 @@ static const TuneRule TUNE_RULES[] = {
   { TRULE_HATCH, 1 },       // TUNE_PALLET: where every journey starts
   { TRULE_GOODBYE, 0 },     // TUNE_LAVENDER: the town of farewells
   { TRULE_STREAK, 3 },      // TUNE_CENTER: looking after it, day after day
-  { TRULE_STEPS, 1000 },    // TUNE_ROUTE1: out walking
+  { TRULE_FREE, 0 },        // TUNE_ROUTE1: unlocked from the start
 };
 static_assert(sizeof(TUNE_RULES) / sizeof(TUNE_RULES[0]) == TUNE_COUNT,
               "every song in music.h needs a rule in TUNE_RULES");
@@ -67,7 +66,6 @@ bool Pet::tuneEarned(uint8_t t) const {
     case TRULE_HATCH:   return registeredCount() >= r.n;
     case TRULE_GOODBYE: return lastEnd != CER_NONE;
     case TRULE_STREAK:  return bestStreak >= r.n;
-    case TRULE_STEPS:   return stepsToday() >= r.n;
   }
   return false;
 }
@@ -584,64 +582,6 @@ void Pet::registerSpecies(int16_t dex) {
 int Pet::careBonus() const {
   int s = streak > 30 ? 30 : streak;
   return s / 3 + bond / 25;
-}
-
-// Every caller asks the day here, so a step is never added to yesterday's total.
-// Saving is throttled: the flush runs only while the screen is dim or off, so
-// marking it pending often is free, but it should not be every footfall.
-void Pet::addSteps(uint32_t n) {
-  if (!n) return;
-  uint32_t d = today();
-  if (d != stepDay) {
-    stepDay = d;
-    stepCount = 0;
-    stepClaim = 0;            // a new day: every milestone can pay again
-    pendingSave = true;
-  }
-  stepCount += n;
-  if (stepCount > STEP_MAX) stepCount = STEP_MAX;
-  stepsUnsaved += n;
-  if (stepsUnsaved >= 20) {
-    stepsUnsaved = 0;
-    pendingSave = true;
-  }
-}
-
-uint8_t Pet::claimSteps() {
-  if (isEgg() || ceremony != CER_NONE || stepDay != today()) return 0;
-  uint8_t top = 0;
-  for (uint8_t i = 0; i < STEP_MS_COUNT; i++) {
-    if ((stepClaim & (1 << i)) || stepCount < STEP_MS[i]) continue;
-    stepClaim |= 1 << i;
-    top = i + 1;
-    if (i == 0) {                            // a snack
-      fullness = clamp100(fullness + 15);
-      joy = clamp100(joy + 10);
-    } else if (i == 1) {                     // a good walk
-      joy = clamp100(joy + 20);
-      energy = clamp100(energy + 10);
-      addBond(3);
-    } else {                                 // the daily goal
-      uint8_t which;
-      rewardTraining(3, which);
-      joy = clamp100(joy + 30);
-      addBond(5);
-    }
-  }
-  if (top) {
-    heartUntil = millis() + HEART_MS;
-    stepToastUntil = millis() + 5000;
-    stepToastSteps = STEP_MS[top - 1];
-    save();
-  }
-  return top;
-}
-
-void Pet::setStepsToday(uint32_t n) {
-  if (stepDay != today()) stepClaim = 0;
-  stepDay = today();
-  stepCount = n > STEP_MAX ? STEP_MAX : n;
-  stepsUnsaved = 0;
 }
 
 // first care of the day: advances the streak and strengthens the bond
@@ -1423,9 +1363,6 @@ void Pet::save() {
   prefs.putUShort("strk", streak);
   prefs.putUShort("bstrk", bestStreak);
   prefs.putUInt("cday", lastCareDay);
-  prefs.putUInt("stps", stepCount);
-  prefs.putUInt("sday", stepDay);
-  prefs.putUChar("stpc", stepClaim);
   prefs.putUShort("tune", tunes);
   prefs.putUChar("lsnm", listenMin);
   prefs.putUInt("lsnd", listenDay);
@@ -1495,9 +1432,6 @@ void Pet::load() {
   streak = prefs.getUShort("strk", 0);
   bestStreak = prefs.getUShort("bstrk", 0);
   lastCareDay = prefs.getUInt("cday", 0);
-  stepCount = prefs.getUInt("stps", 0);
-  stepDay = prefs.getUInt("sday", 0);
-  stepClaim = prefs.getUChar("stpc", 0);
   tunes = prefs.getUShort("tune", 0);   // absent before the jukebox: nothing yet
   listenMin = prefs.getUChar("lsnm", 0);
   listenDay = prefs.getUInt("lsnd", 0);

@@ -3,7 +3,6 @@
 #include "Arduino.h"
 #include "sdmon.h"
 #include "rtcbat.h"
-#include "imu.h"
 #include "audio.h"
 #include "linknow.h"
 #include <cstdio>
@@ -42,7 +41,7 @@ static uint8_t *slurp(const std::string &path, uint32_t *size) {
 bool PmdMon::load(int16_t dexNum, bool shiny) {
   if (dexNum < 1 || dexNum > 999) return false;
   unload();
-  char p[64];
+  char p[512];
   snprintf(p, sizeof(p), "%s/p%s%03u.bin", g_spriteDir.c_str(), shiny ? "s" : "", (unsigned)dexNum);
   uint32_t size = 0;
   blob = slurp(p, &size);
@@ -130,10 +129,6 @@ bool batCharging() { return false; }
 bool usbPresent() { return true; }
 void pwrSetup() {}
 bool pwrShortPressed() { return false; }
-
-// --- IMU: no sensor in the emulator; steps arrive through the STEPS console command ---
-bool imuBegin() { return true; }
-bool imuReadAccel(float &, float &, float &) { return false; }
 
 // --- audio (silent) ---
 void audioBegin() {}
