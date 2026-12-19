@@ -141,11 +141,11 @@ bool menuOpen = false;
 #define MENU_H 326
 #define MENU_ROW_H 44
 #define MENU_ROW_GAP 6
-// 6 rows, by name: a retire check that said `i == 3` broke the day a row was
-// added above it. At MENU_Y 75 the panel spans 75..401; the round display gives
-// a half-width of 161 at y 401 against the 160 a row needs, so the corners stay
+// 6 slots, by name: row 0 is the battery status header, followed by 5 action
+// buttons. At MENU_Y 75 the panel spans 75..401; the round display gives a
+// half-width of 161 at y 401 against the 160 a row needs, so the corners stay
 // on glass. Rows are 44 px, the same height as the gym ladder's.
-enum : uint8_t { MENU_STATS = 0, MENU_DEX, MENU_JUKE, MENU_SETTINGS, MENU_RETIRE, MENU_CLOSE, MENU_ROWS };
+enum : uint8_t { MENU_BAT = 0, MENU_DEX, MENU_JUKE, MENU_SETTINGS, MENU_RETIRE, MENU_CLOSE, MENU_ROWS };
 #define MENU_ROW_Y(i) (MENU_Y + 16 + (i) * (MENU_ROW_H + MENU_ROW_GAP))
 
 // The jukebox, from the menu. Songs in JUKE_ORDER, JUKE_PER_PAGE to a page;
@@ -1985,14 +1985,13 @@ void onTap(int16_t x, int16_t y) {
     bool inPanel = (x >= MENU_X && x <= MENU_X + MENU_W &&
                     y >= MENU_Y && y <= MENU_Y + MENU_H);
     if (!inPanel) { menuOpen = false; return; }   // tap outside = back to the pet
-    for (int i = 0; i < MENU_ROWS; i++) {
+    for (int i = MENU_DEX; i < MENU_ROWS; i++) {
       int ry = MENU_ROW_Y(i);
       if (x < MENU_X + 18 || x > MENU_X + MENU_W - 18) continue;
       if (y < ry || y > ry + MENU_ROW_H) continue;
       sfxPlay(SFX_TAP);
       menuOpen = false;
-      if (i == MENU_STATS) { cardOpen = true; cardPage = 1; }   // straight to the stats page
-      else if (i == MENU_DEX) { galleryOpen = true; galleryPick = true; galleryPage = 0; rpickPage = 0; galleryDetail = 0; galleryDirty = true; }
+      if (i == MENU_DEX) { galleryOpen = true; galleryPick = true; galleryPage = 0; rpickPage = 0; galleryDetail = 0; galleryDirty = true; }
       else if (i == MENU_JUKE) { openJukebox(); }
       else if (i == MENU_SETTINGS) { openClock(); }
       else if (i == MENU_RETIRE) {
@@ -2162,9 +2161,9 @@ void onTap(int16_t x, int16_t y) {
       return;
     }
   }
-  // tapping the name/status band opens the menu. This band was inert before,
-  // and it sits clear of inPetZone (which starts at y 95). It starts at y 12 so
-  // the menu icon beside the clock (drawMenuHint) is inside it.
+  // tapping the top menu icon / name band opens the menu. This band sits clear
+  // of inPetZone (which starts at y 95) and starts at y 12 so drawMenuHint()
+  // is inside it.
   if (y >= 12 && y < 94) {
     menuOpen = true;
     sfxPlay(SFX_TAP);
@@ -7232,16 +7231,52 @@ void renderCard() {
 
 // ---------- menu overlay ----------
 
-// Row labels are built fresh each frame because two of them carry live counts.
+// Row labels for the clickable menu buttons (MENU_DEX..MENU_CLOSE).
 static void menuRowLabel(int i, char *out, size_t n) {
   switch (i) {
-    case MENU_STATS: snprintf(out, n, "%s", T(S_STATS)); break;
     case MENU_DEX: snprintf(out, n, T(S_POKEDEX_FMT), pet.registeredCount(), DEX_COUNT); break;
     case MENU_JUKE: snprintf(out, n, "%s", T(S_JUKEBOX)); break;
     case MENU_SETTINGS: snprintf(out, n, "%s", T(S_SETTINGS)); break;
     case MENU_RETIRE: snprintf(out, n, "%s", T(S_RETIRE)); break;
     default: snprintf(out, n, "%s", T(S_CLOSE)); break;
   }
+}
+
+// Battery status in the top slot of the hamburger menu (replacing the
+// redundant Stats button, since swiping up already opens the creature card).
+static void drawMenuBattery(int y) {
+  int pc = batPercent();
+  bool charging = batCharging();
+  char buf[12];
+  if (pc >= 0) snprintf(buf, sizeof(buf), "%d%%", pc);
+  else snprintf(buf, sizeof(buf), "--");
+
+  const int BW = 32, BH = 16, TERM = 3, GAP = 10;
+  int tw = uiTextWidth(UIF_SMALL, buf);
+  int total = BW + TERM + GAP + tw;
+  int x = CX - total / 2;
+  int by = y + (MENU_ROW_H - BH) / 2;
+
+  uint16_t col = (pc < 0) ? UI_TRACK_TEXT
+                 : charging ? UI_BAR_OK
+                 : (pc >= 40) ? UI_BAR_OK
+                 : (pc >= 15) ? UI_BAR_WARN
+                              : UI_BAR_BAD;
+  uint16_t outline = (pc < 0) ? UI_TRACK_TEXT : UI_INK;
+  gfx->drawRoundRect(x, by, BW, BH, 3, outline);
+  gfx->fillRect(x + BW, by + 4, TERM, BH - 8, outline);  // terminal nub
+  if (pc >= 0) {
+    int fw = (BW - 4) * pc / 100;
+    if (fw > 0) gfx->fillRect(x + 2, by + 2, fw, BH - 4, col);
+    if (charging) {
+      uint16_t bolt = C565(0xff, 0xd9, 0x4a);
+      int bx = x + BW / 2;
+      gfx->fillTriangle(bx + 3, by + 2, bx - 5, by + 9, bx + 1, by + 9, bolt);
+      gfx->fillTriangle(bx - 1, by + 7, bx + 5, by + 7, bx - 3, by + 14, bolt);
+    }
+  }
+  uiText(UIF_SMALL, x + BW + TERM + GAP, uiMidY(UIF_SMALL, y, MENU_ROW_H), buf, UI_INK, 0);
+  gfx->drawFastHLine(MENU_X + 24, y + MENU_ROW_H + 2, MENU_W - 48, UI_TRACK_TEXT);
 }
 
 void drawMenu() {
@@ -7253,14 +7288,17 @@ void drawMenu() {
   gfx->fillRoundRect(MENU_X, MENU_Y, MENU_W, MENU_H, 18, UI_WHITE);
   gfx->drawRoundRect(MENU_X, MENU_Y, MENU_W, MENU_H, 18, UI_INK);
 
+  drawMenuBattery(MENU_ROW_Y(MENU_BAT));
+
+  const int BTN_N = MENU_ROWS - MENU_DEX;
   char lbls[MENU_ROWS][28];
   const char *lp[MENU_ROWS]; int lw[MENU_ROWS];
-  for (int i = 0; i < MENU_ROWS; i++) {
+  for (int i = MENU_DEX; i < MENU_ROWS; i++) {
     menuRowLabel(i, lbls[i], sizeof(lbls[i]));
-    lp[i] = lbls[i]; lw[i] = MENU_W - 60;
+    lp[i - MENU_DEX] = lbls[i]; lw[i - MENU_DEX] = MENU_W - 60;
   }
-  const UiFont &rowFont = uiFitAll(UIF_SMALL, lp, lw, MENU_ROWS);   // one size for every row
-  for (int i = 0; i < MENU_ROWS; i++) {
+  const UiFont &rowFont = uiFitAll(UIF_SMALL, lp, lw, BTN_N);   // one size for every button row
+  for (int i = MENU_DEX; i < MENU_ROWS; i++) {
     int y = MENU_ROW_Y(i);
     bool close = (i == MENU_CLOSE);
     bool dead = (i == MENU_RETIRE && !pet.canRetireNow());   // an egg or a companion
@@ -7774,56 +7812,6 @@ void galleryTap(int16_t x, int16_t y) {
   galleryPmd.load(dex, pet.isShinyRegistered(dex));
 }
 
-// The RTC chip counts live; this just reads it (an I2C transaction) at most
-// every 250 ms, since the main screen redraws at 10 fps. Minutes are the finest
-// the header shows, so a 250 ms cache can lag a minute rollover by a fraction
-// of a second at most.
-static const char *headerTimeText(char *t, size_t n) {
-  static uint32_t cachedE = 0, cachedAt = 0;
-  uint32_t ms = millis();
-  if (!cachedAt || ms - cachedAt >= 250) { cachedE = rtcEpoch(); cachedAt = ms ? ms : 1; }
-  if (!cachedE) return nullptr;   // RTC not valid: show nothing rather than a wrong time
-  int h = (cachedE / 3600) % 24;
-  snprintf(t, n, "%d:%02d %s", h % 12 == 0 ? 12 : h % 12,
-           (int)((cachedE / 60) % 60), h < 12 ? "AM" : "PM");
-  return t;
-}
-
-// The time and the battery share one row, centred as a group, so neither
-// needs its own band under the other.
-void drawBattery() {
-  int pc = batPercent();
-  char tbuf[16];
-  const char *ts = headerTimeText(tbuf, sizeof(tbuf));
-  const int GAP = 8, BW = 27;       // battery body 24 + 3 terminal
-  int tw = ts ? uiTextWidth(UIF_SMALL, ts) : 0;
-  int total = tw + (ts && pc >= 0 ? GAP : 0) + (pc >= 0 ? BW : 0);
-  if (!total) return;               // no clock and no battery
-  int x0 = CX - total / 2;
-  if (ts) {
-    uiText(UIF_SMALL, x0, 19 + 14, ts, inkColor(), 0);
-  }
-  if (pc < 0) return;               // no battery connected
-  int x = x0 + tw + (ts ? GAP : 0), y = 22, w = 24, h = 11;
-  bool charging = batCharging();
-  uint16_t col = charging ? UI_BAR_OK
-                 : (pc >= 40) ? inkColor()
-                 : (pc >= 15) ? UI_BAR_WARN
-                              : UI_BAR_BAD;
-  gfx->drawRoundRect(x, y, w, h, 2, col);
-  gfx->fillRect(x + w, y + 3, 3, 5, col);  // borne
-  if (charging) {
-    // charging bolt (zigzag) instead of the level bar
-    uint16_t bolt = C565(0xff, 0xd9, 0x4a);
-    int bx = x + w / 2;
-    gfx->fillTriangle(bx + 3, y + 1, bx - 4, y + 6, bx + 1, y + 6, bolt);
-    gfx->fillTriangle(bx - 1, y + 5, bx + 4, y + 5, bx - 3, y + 10, bolt);
-  } else {
-    int fw = (w - 4) * pc / 100;
-    if (fw > 0) gfx->fillRect(x + 2, y + 2, fw, h - 4, col);
-  }
-}
-
 // Edge hints for the two horizontal swipes off the main screen: right opens the
 // party (pokeball), left opens the gym ladder (badge). Shown only while the
 // swipe is actually allowed -- onSwipe() refuses it during a ceremony, a
@@ -7857,12 +7845,11 @@ static void drawSwipeHints() {
   gfx->drawLine(bx - 7, by, bx, by - 8, ink);
 }
 
-// Menu icon beside the clock: the name/status band is a button, and nothing
-// said so. Right of the time+battery group (at most ~131 px wide, centred).
+// Hamburger menu icon centred at the top of the screen.
 static void drawMenuHint() {
   if (pet.ceremony || confirmUntil || pet.awaitingStarter()) return;
-  const int x = CX + 78, y = 22;
-  for (int i = 0; i < 3; i++) gfx->fillRoundRect(x, y + i * 6, 18, 3, 1, inkColor());
+  const int w = 22, x = CX - w / 2, y = 22;
+  for (int i = 0; i < 3; i++) gfx->fillRoundRect(x, y + i * 6, w, 3, 1, inkColor());
 }
 
 // Swipe UP opens the creature's card. Drawn AFTER the lower panel (which paints
@@ -7879,7 +7866,6 @@ void drawUpHint() {
 }
 
 void drawHeader(const char *name, uint16_t nameColor, const char *msg) {
-  drawBattery();
   drawSwipeHints();
   drawMenuHint();
   uiTextFit(UIF_BIG, CX, 48 + 21, name, nameColor, 1, 270);
