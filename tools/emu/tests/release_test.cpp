@@ -215,9 +215,9 @@ int main(){
 
     // Wake first: swallowGesture is (dimStage > 0 || screenOff), sampled when the
     // finger goes down, so a dimmed panel eats the hold before the gate is even
-    // consulted. (440,440) is off every control on both screens.
-    partyOpen=true;
+    // consulted. Wake on main first, then open the party screen.
     tap(440,440);
+    partyOpen=true;
     ck(dimStage==0, "the panel is awake, so the gate is what is being tested");
     ck(!strcmp(SCREEN_NAME[uiCurrentScreen()],"party"), "and the party screen is up");
     confirmUntil=0; holdFired=false;

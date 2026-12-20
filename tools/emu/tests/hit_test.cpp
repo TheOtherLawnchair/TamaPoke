@@ -22,9 +22,9 @@ void FakeESP::restart(){exit(0);}
 int FakeSerial::available(){return 0;}
 String FakeSerial::readStringUntil(char){return String("");}
 
-void setup(); void render(); void battleTap(int16_t,int16_t);
+void setup(); void render(); void battleTap(int16_t,int16_t); void partyTap(int16_t,int16_t);
 extern Pet pet;
-extern bool battleOpen;
+extern bool battleOpen, partyOpen, partyPick, boxOpen;
 extern uint8_t choiceKind;
 extern uint8_t btlMenu;
 extern Combatant btlYou;
@@ -125,6 +125,18 @@ int main(){
     ck(clBot < 466 && boxTop > 0, "both stay on the panel");
     printf("      BOX %d..%d, CLOSE %d..%d, gap %d px\n",
            boxTop, boxBot, clTop, clBot, clTop - boxBot);
+
+    // Tapping "tap: back" (or anywhere below BOX) must reliably close Party.
+    partyOpen = true; partyPick = false; boxOpen = false;
+    partyTap(233, 406);
+    ck(!partyOpen, "tapping 'tap: back' closes the party screen");
+    partyOpen = true;
+    partyTap(233, 434);
+    ck(!partyOpen, "tapping lower near the bottom bezel also closes the party screen");
+    partyOpen = true;
+    partyTap(233, 340);
+    ck(partyOpen && boxOpen, "tapping BOX still opens the box");
+    boxOpen = false; partyOpen = false;
   }
 
   // Three separate "hard to hit" reports came in from the board, all the same

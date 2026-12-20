@@ -39,7 +39,7 @@
 
 // Version del firmware. Subir este numero en cada release (y manifest.json para
 // el instalador web). Se muestra en la pantalla de ajustes y por serie al arrancar.
-#define FW_VERSION "3.32"
+#define FW_VERSION "3.33"
 #define PET_CRY_GAP_MS 6000  // minimum time between cries from petting
 
 Arduino_DataBus *bus = new Arduino_ESP32QSPI(
@@ -1703,12 +1703,12 @@ void partyTap(int16_t x, int16_t y) {
     sfxPlay(SFX_TAP);
     return;
   }
-  // exit button, and the top band, both always work
-  if ((y >= 372 && y <= 416 && x >= 133 && x <= 333) || y < 34) {
-    if (partyPick) {                 // declined the swap: the pet is let go
-      partyPick = false;
-      pet.endedKind = CER_NONE;
-    }
+  // During partyPick, "Let it go" is an explicit red button so a stray edge tap
+  // cannot accidentally discard a retiring creature.
+  if (partyPick && ((y >= PARTYCLOSE_Y - 4 && y <= 450 &&
+                     x >= PARTYCLOSE_X - 16 && x <= PARTYCLOSE_X + PARTYCLOSE_W + 16) || y < 34)) {
+    partyPick = false;
+    pet.endedKind = CER_NONE;
     partyOpen = false;
     sfxPlay(SFX_TAP);
     return;
@@ -1745,6 +1745,13 @@ void partyTap(int16_t x, int16_t y) {
     partyOpen = false;
     sfxPlay(SFX_MEDAL);
     return;
+  }
+  // Anywhere outside the slots and BOX button backs out (matches boxTap, gymTap, etc.)
+  if (!partyPick) {
+    partyOpen = false;
+    boxSwapFrom = 0;
+    boxSel = 0;
+    sfxPlay(SFX_TAP);
   }
 }
 
@@ -7703,13 +7710,15 @@ void renderParty() {
     drawPartySlot(i, x, y);
   }
 
-  // exit: an explicit button, always in the same place
-  const char *ex = partyPick ? T(S_PARTY_LETGO) : T(S_CLOSE);
-  gfx->fillRoundRect(PARTYCLOSE_X, PARTYCLOSE_Y, PARTYCLOSE_W, PARTYCLOSE_H, 12,
-                     partyPick ? UI_BAR_BAD : UI_TRACK_TEXT);
-  gfx->drawRoundRect(PARTYCLOSE_X, PARTYCLOSE_Y, PARTYCLOSE_W, PARTYCLOSE_H, 12, UI_INK);
-  uiTextFit(UIF_SMALL, CX, PARTYCLOSE_Y + 28, ex, partyPick ? UI_WHITE : UI_INK, 1,
-            PARTYCLOSE_W - 12);
+  // Normal party screen uses the same "tap: back" footer as every other screen;
+  // full-party swap keeps the explicit red "Let it go" CTA.
+  if (partyPick) {
+    gfx->fillRoundRect(PARTYCLOSE_X, PARTYCLOSE_Y, PARTYCLOSE_W, PARTYCLOSE_H, 12, UI_BAR_BAD);
+    gfx->drawRoundRect(PARTYCLOSE_X, PARTYCLOSE_Y, PARTYCLOSE_W, PARTYCLOSE_H, 12, UI_INK);
+    uiTextFit(UIF_SMALL, CX, PARTYCLOSE_Y + 28, T(S_PARTY_LETGO), UI_WHITE, 1, PARTYCLOSE_W - 12);
+  } else {
+    uiText(UIF_SMALL, CX, 406, T(S_BACK), UI_TRACK_TEXT, 1);
+  }
   gfx->flush();
 }
 
