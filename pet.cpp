@@ -1243,7 +1243,7 @@ uint8_t Pet::playResult(uint8_t score) {
   // ceiling.
   addBond((uint8_t)(2 + gain / 6));
   registerCare();
-  if (rawGain >= 18) awardTrainingCapBall();
+  if (rawGain >= 10) awardTrainingCapBall();
   save();
   return gain;
 }
@@ -1292,7 +1292,7 @@ uint8_t Pet::trainSpeed(uint16_t hits) {
   // ceiling.
   addBond((uint8_t)(2 + gain / 6));
   registerCare();
-  if (rawGain >= 18) awardTrainingCapBall();
+  if (rawGain >= 10) awardTrainingCapBall();
   save();
   return gain;
 }
@@ -1319,7 +1319,7 @@ uint8_t Pet::trainStrength(uint16_t hits) {
   // ceiling.
   addBond((uint8_t)(2 + gain / 6));
   registerCare();
-  if (rawGain >= 18) awardTrainingCapBall();
+  if (rawGain >= 10) awardTrainingCapBall();
   save();
   return gain;
 }

@@ -431,14 +431,17 @@ int main(int argc, char **argv) {
   if (battleOpen || !pickOpen) { printf("FAIL: FIGHT fired while over the cap\n"); return 1; }
   printf("PASS: FIGHT is inert while over the cap (%u chosen, cap %u)\n", 6, cap);
 
-  // deselect down to the cap, then it should start
+  // deselect down to the cap, then promote slot 1 (party[0], Blastoise #9) to LEAD
   for (int slot = 5; slot >= (int)cap; slot--)
     click(PICK_X(slot) + 40, PICK_Y(slot) + 30);
+  click(PICK_X(1) + 128, PICK_Y(1) + 58);              // lower-right LEAD pill on slot 1
   click(300, 366);
   if (!battleOpen) { printf("FAIL: FIGHT did not start at the cap\n"); return 1; }
   printf("PASS: trimming to the cap lets the fight start (squad %u)\n", btlSquadN);
   if (btlSquadN > cap) { printf("FAIL: squad exceeded the cap\n"); return 1; }
   printf("PASS: the squad respects the chosen team\n");
+  if (btlYou.dex != 9) { printf("FAIL: chosen LEAD (dex 9) did not start first (got %d)\n", btlYou.dex); return 1; }
+  printf("PASS: tapping LEAD pill makes that Pokemon lead the gym battle\n");
   battleOpen = false;
   squadMask = 0xFFFF;
   for (int i = 0; i < 5; i++) party.releaseAt(i);

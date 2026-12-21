@@ -39,7 +39,7 @@
 
 // Version del firmware. Subir este numero en cada release (y manifest.json para
 // el instalador web). Se muestra en la pantalla de ajustes y por serie al arrancar.
-#define FW_VERSION "3.35"
+#define FW_VERSION "3.36"
 #define PET_CRY_GAP_MS 6000  // minimum time between cries from petting
 
 Arduino_DataBus *bus = new Arduino_ESP32QSPI(
@@ -309,6 +309,7 @@ void jukeTap(int16_t x, int16_t y);
 void jukeSwipe(int dir);
 void renderExplore();
 void exploreTap(int16_t x, int16_t y);
+uint8_t pickResolvedLead();
 void startWildBattle();
 void drawMiniBall(int cx, int cy, int r, uint8_t type);
 void unloadBiomeResidents();
@@ -512,6 +513,7 @@ uint8_t pickTrainer = 0;
 bool pickHard = false;
 bool lanWantHost = true;   // which button opened the picker
 uint16_t squadMask = 0xFFFF;   // everything, until the player says otherwise
+uint8_t squadLead = 0;         // candidate index (0 = live pet, 1..6 = party) that starts first
 uint8_t pickPage = 0;
 #define PICK_PER_PAGE 6
 #define PICK_CELL_W 150
@@ -792,9 +794,10 @@ void setup() {
   // stays OFF and the screen looks black even though the rest of the board works.
   pmuEnablePanel();
 
-  // QSPI a 80MHz (por defecto 40): el flush del framebuffer es el cuello de
-  // botella del fps (~56ms a 40MHz). Si el panel mostrara basura, bajar a 40M.
-  if (!gfx->begin(80000000)) Serial.println("gfx->begin() fallo");
+  // QSPI at 40 MHz: Waveshare's tested stable clock for the CO5300 panel
+  // (80 MHz overclocks past CO5300's 50 MHz spec and causes intermittent black
+  // flashes on wake/brightness changes and menu transitions).
+  if (!gfx->begin(40000000)) Serial.println("gfx->begin() fallo");
   {
     Preferences bp;
     bp.begin("tamapoke", true);
@@ -988,11 +991,9 @@ void loop() {
                   ESP.getFreeHeap(), ESP.getMinFreeHeap());
   }
 
-  // 85 ms in game/bag: safe margin so the redraw does not step on the DMA
-  // send of the previous frame (at 40-65 ms it overlapped and caused black flashes; with
-  // large sprites drawing takes longer, so a cushion is left). Stamp lastRender
-  // AFTER render() so heavy frames never shorten the post-flush cool-down.
-  if (now - lastRender >= (uint32_t)((gameOpen || sackOpen || spdOpen) ? 85 : 100)) {
+  // Stamp lastRender AFTER render() with a 40/50 ms post-flush quiet gap so
+  // QSPI transfers at 40 MHz never bunch up while staying at a smooth ~10-12 fps.
+  if (now - lastRender >= (uint32_t)((gameOpen || sackOpen || spdOpen) ? 40 : 50)) {
     render();
     lastRender = millis();
   }
@@ -5637,23 +5638,36 @@ static void foeFromSpecies(Combatant &c, int16_t dex, uint8_t lvl, uint8_t iv) {
 // leader's, so Brock is two-on-two. The caps are applied while BUILDING the
 // combatants, so nothing is ever written back to the stored creature, exactly
 // like ailments.
-static void buildSquad(uint8_t maxLvl, uint8_t maxCount, uint16_t mask) {
-  btlSquadN = 0;
-  btlSquadAt = 0;
-  btlPetIn = false;
-  if (maxCount > TRAINER_TEAM_MAX) maxCount = TRAINER_TEAM_MAX;
-  if (!pet.isEgg() && btlSquadN < maxCount && (mask & 1)) {
+static void addSquadCandidate(uint8_t idx, uint8_t maxLvl) {
+  if (idx == 0) {
+    if (pet.isEgg()) return;
     Pet tmp = pet;                       // a copy: the real pet is untouched
     if (maxLvl && tmp.level() > maxLvl)
       tmp.ageMinutes = (uint32_t)(maxLvl - 1) * MINUTES_PER_LEVEL;
     combatantFromPet(btlSquad[btlSquadN++], tmp);
     btlPetIn = true;      // the training reward goes to whoever fought for it
-  }
-  for (int i = 0; i < PARTY_SLOTS && btlSquadN < maxCount; i++) {
-    if (party.slots[i].empty() || !(mask & (1 << (i + 1)))) continue;
-    PartyMon m = party.slots[i];
+  } else if (idx <= PARTY_SLOTS && !party.slots[idx - 1].empty()) {
+    PartyMon m = party.slots[idx - 1];
     if (maxLvl && m.level > maxLvl) m.level = maxLvl;
     combatantFromParty(btlSquad[btlSquadN++], m);
+  }
+}
+
+static void buildSquad(uint8_t maxLvl, uint8_t maxCount, uint16_t mask, uint8_t leadIdx = 0) {
+  btlSquadN = 0;
+  btlSquadAt = 0;
+  btlPetIn = false;
+  if (maxCount > TRAINER_TEAM_MAX) maxCount = TRAINER_TEAM_MAX;
+  bool leadPlaced = false;
+  if (leadIdx <= PARTY_SLOTS && (mask & (1u << leadIdx)) && btlSquadN < maxCount) {
+    uint8_t before = btlSquadN;
+    addSquadCandidate(leadIdx, maxLvl);
+    if (btlSquadN > before) leadPlaced = true;
+  }
+  for (uint8_t idx = 0; idx <= PARTY_SLOTS && btlSquadN < maxCount; idx++) {
+    if (leadPlaced && idx == leadIdx) continue;
+    if (!(mask & (1u << idx))) continue;
+    addSquadCandidate(idx, maxLvl);
   }
   if (btlSquadN) btlYou = btlSquad[0];
 }
@@ -5719,7 +5733,7 @@ void startTrainerBattle(uint8_t idx, bool hard) {
   // BOTH ladders cap your level to the leader's best. Without it a L73 team
   // walks every trainer at 100% and the type chart never matters. Hard adds the
   // size cap on top, plus a smarter AI and better opposing IVs.
-  buildSquad(top, hard ? tr.count : TRAINER_TEAM_MAX, squadMask);
+  buildSquad(top, hard ? tr.count : TRAINER_TEAM_MAX, squadMask, pickResolvedLead());
   if (!btlSquadN) return;
   btlTrainer = (int8_t)idx;
   btlWild = false;
@@ -7166,13 +7180,27 @@ uint8_t pickCandidates() {
 // six -- so the screen opened already invalid.
 void pickDefault(uint8_t cap) {
   squadMask = 0;
+  squadLead = 0;
   uint8_t taken = 0;
   for (uint8_t n = 0; n <= PARTY_SLOTS && taken < cap; n++)
-    if (pickExists(n)) { squadMask |= (1 << n); taken++; }
+    if (pickExists(n)) {
+      if (taken == 0) squadLead = n;
+      squadMask |= (1 << n);
+      taken++;
+    }
 }
 
-static void drawPickCell(uint8_t n, int x, int y, uint8_t capLvl) {
+uint8_t pickResolvedLead() {
+  if (squadLead <= PARTY_SLOTS && pickExists(squadLead) && (squadMask & (1u << squadLead)))
+    return squadLead;
+  for (uint8_t n = 0; n <= PARTY_SLOTS; n++)
+    if (pickExists(n) && (squadMask & (1u << n))) return n;
+  return 0;
+}
+
+static void drawPickCell(uint8_t n, int x, int y, uint8_t capLvl, uint8_t leadIdx) {
   bool on = (squadMask & (1 << n)) != 0;
+  bool isLead = on && (n == leadIdx);
   int16_t dex; uint16_t lvl; const char *nm; bool shiny;
   if (n == 0) {
     dex = pet.speciesId; lvl = pet.level(); shiny = pet.shiny;
@@ -7183,8 +7211,11 @@ static void drawPickCell(uint8_t n, int x, int y, uint8_t capLvl) {
     nm = m.nick[0] ? m.nick : DEX_TBL[dex].name;
   }
   if (capLvl && lvl > capLvl) lvl = capLvl;   // show the level it will FIGHT at
-  gfx->fillRoundRect(x, y, PICK_CELL_W, PICK_CELL_H, 10, on ? UI_BG_DAY : UI_TRACK_TEXT);
-  gfx->drawRoundRect(x, y, PICK_CELL_W, PICK_CELL_H, 10, on ? UI_INK : 0x8410);
+  uint16_t bg = isLead ? C565(0xff, 0xf6, 0xdc) : on ? UI_BG_DAY : UI_TRACK_TEXT;
+  uint16_t bdr = isLead ? UI_BAR_WARN : on ? UI_INK : 0x8410;
+  gfx->fillRoundRect(x, y, PICK_CELL_W, PICK_CELL_H, 10, bg);
+  gfx->drawRoundRect(x, y, PICK_CELL_W, PICK_CELL_H, 10, bdr);
+  if (isLead) gfx->drawRoundRect(x + 1, y + 1, PICK_CELL_W - 2, PICK_CELL_H - 2, 9, UI_BAR_WARN);
   const uint8_t *th = thumbs.get(dex);
   if (th) drawThumb(th, x - 12, y - 6, 2, !on);
   uint16_t tc = on ? UI_INK : 0x8410;
@@ -7195,16 +7226,24 @@ static void drawPickCell(uint8_t n, int x, int y, uint8_t capLvl) {
   // its typing is the whole reason you are on this screen
   const DexEntry &d = DEX_TBL[dex];
   uint16_t ac = on ? d.accent : 0x8410;
-  uiText(UIF_TINY, x + 54, y + 52, typeName(d.type1), ac, 0);
+  int typeMaxW = on ? (PICK_CELL_W - 54 - 46) : (PICK_CELL_W - 54 - 6);
+  uiTextFit(UIF_TINY, x + 54, y + 52, typeName(d.type1), ac, 0, typeMaxW);
   if (d.type2 != T_NONE)
-    uiText(UIF_TINY, x + 54, y + 69, typeName(d.type2), ac, 0);
-  if (on) {                       // a tick in a green disc
-    int cx = x + PICK_CELL_W - 18, cy = y + 30;     // beside the level line, clear of the name
-    gfx->fillCircle(cx, cy, 10, UI_BAR_OK);
-    gfx->drawLine(cx - 5, cy, cx - 2, cy + 4, UI_BG_DAY);
-    gfx->drawLine(cx - 5, cy + 1, cx - 2, cy + 5, UI_BG_DAY);
-    gfx->drawLine(cx - 2, cy + 4, cx + 5, cy - 4, UI_BG_DAY);
-    gfx->drawLine(cx - 2, cy + 5, cx + 5, cy - 3, UI_BG_DAY);
+    uiTextFit(UIF_TINY, x + 54, y + 69, typeName(d.type2), ac, 0, typeMaxW);
+  if (on) {
+    // Checkmark disc in upper-right (beside level line)
+    int cx = x + PICK_CELL_W - 16, cy = y + 29;
+    gfx->fillCircle(cx, cy, 9, isLead ? UI_BAR_WARN : UI_BAR_OK);
+    gfx->drawLine(cx - 4, cy, cx - 1, cy + 3, UI_BG_DAY);
+    gfx->drawLine(cx - 4, cy + 1, cx - 1, cy + 4, UI_BG_DAY);
+    gfx->drawLine(cx - 1, cy + 3, cx + 4, cy - 3, UI_BG_DAY);
+    gfx->drawLine(cx - 1, cy + 4, cx + 4, cy - 2, UI_BG_DAY);
+    // Lower-right LEAD pill: solid gold on current lead, subtle outline pill on
+    // bench members so a single tap promotes that Pokemon to start first.
+    int lx = x + PICK_CELL_W - 42, ly = y + 50, lw = 38, lh = 19;
+    gfx->fillRoundRect(lx, ly, lw, lh, 6, isLead ? UI_BAR_WARN : UI_WHITE);
+    gfx->drawRoundRect(lx, ly, lw, lh, 6, isLead ? UI_INK : UI_TRACK_TEXT);
+    uiTextFit(UIF_TINY, lx + lw / 2, ly + 14, T(S_LEAD), isLead ? UI_WHITE : UI_TRACK_TEXT, 1, lw - 6);
   }
 }
 
@@ -7229,12 +7268,13 @@ void renderPick() {
   snprintf(sub, sizeof(sub), T(S_PICK_FMT), pickChosen(), cap);
   uiTextFit(UIF_TINY, CX, 78, sub, pickChosen() > cap ? UI_BAR_BAD : UI_TRACK_TEXT, 1, 280);
 
+  uint8_t leadIdx = pickResolvedLead();
   uint8_t seen = 0, drawn = 0;
   for (uint8_t n = 0; n <= PARTY_SLOTS; n++) {
     if (!pickExists(n)) continue;
     if (seen++ < pickPage * PICK_PER_PAGE) continue;
     if (drawn >= PICK_PER_PAGE) break;
-    drawPickCell(n, PICK_X(drawn), PICK_Y(drawn), top);
+    drawPickCell(n, PICK_X(drawn), PICK_Y(drawn), top, leadIdx);
     drawn++;
   }
   uint8_t pages = (pickCandidates() + PICK_PER_PAGE - 1) / PICK_PER_PAGE;
@@ -7293,7 +7333,18 @@ void pickTap(int16_t x, int16_t y) {
     int cx0 = PICK_X(drawn), cy0 = PICK_Y(drawn);
     drawn++;
     if (x < cx0 || x > cx0 + PICK_CELL_W || y < cy0 || y > cy0 + PICK_CELL_H) continue;
-    squadMask ^= (1 << n);
+    bool on = (squadMask & (1u << n)) != 0;
+    // Tapping the lower-right LEAD pill on a selected Pokemon promotes it to
+    // start first without deselecting it.
+    if (on && x >= cx0 + PICK_CELL_W - 48 && y >= cy0 + 42) {
+      squadLead = n;
+      sfxPlay(SFX_TAP);
+      return;
+    }
+    bool wasEmpty = (pickChosen() == 0);
+    squadMask ^= (1u << n);
+    if (wasEmpty && (squadMask & (1u << n))) squadLead = n;
+    else if (squadLead == n && !(squadMask & (1u << n))) squadLead = pickResolvedLead();
     sfxPlay(SFX_TAP);
     return;
   }
@@ -7373,7 +7424,7 @@ static void lanOffer(bool host) {
   // failed radio skipped the squad entirely and left nothing to inspect.
   lan.begin(host, pet.trainerName);
   snprintf(lan.peerName, sizeof(lan.peerName), "%s", pet.trainerName);
-  buildSquad(0, TRAINER_TEAM_MAX, squadMask);
+  buildSquad(0, TRAINER_TEAM_MAX, squadMask, pickResolvedLead());
   for (uint8_t i = 0; i < btlSquadN; i++) {
     LinkMon m;
     linkMonFrom(m, btlSquad[i]);

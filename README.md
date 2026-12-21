@@ -3,7 +3,7 @@
 [![Flash in browser](https://img.shields.io/badge/flash-in%20browser-FF6B00?logo=googlechrome&logoColor=white)](https://theotherlawnchair.github.io/TamaPoke/web/)
 [![MakerWorld](https://img.shields.io/badge/MakerWorld-3D%20case-00AE42?logo=bambulab&logoColor=white)](https://makerworld.com/es/models/2937822-tamapoke-a-pokemon-pokeball-tamagotchi)
 ![Board](https://img.shields.io/badge/board-ESP32--S3%20round%20AMOLED-E7352C?logo=espressif&logoColor=white)
-![Firmware](https://img.shields.io/badge/firmware-v3.35-8A2BE2)
+![Firmware](https://img.shields.io/badge/firmware-v3.36-8A2BE2)
 ![Code](https://img.shields.io/badge/code-MIT-blue)
 ![Languages](https://img.shields.io/badge/languages-8-FFCB05)
 [![Stars](https://img.shields.io/github/stars/TheOtherLawnchair/TamaPoke?style=flat&logo=github&color=yellow)](https://github.com/TheOtherLawnchair/TamaPoke/stargazers)
@@ -54,7 +54,7 @@ Compared to upstream [`crenberries428/TamaPoke`](https://github.com/crenberries4
   - **Wild Battles, Catching & Box-to-Active Raising:** Tapping an active wild Pokémon starts a turn-based wild battle (`-10 ENE`, or `-15 ENE` in Hostile biomes) with a **`BALL`** action opening a Poké / Great / Ultra / Master Ball picker, animated throw arc, 1–3 shake wobbles, and latched capture ball. KO wins award `+1–2` stat training + a 20% Poké Ball drop. Caught wild Pokémon are stored in the **Box** at Level 1 with `0` training and fresh standard IVs (`8–31`, shiny floor `20`), and can be chosen via **`RAISE FROM BOX`** whenever a new egg waits (while retired pets remain strictly frozen).
   - **Rebalanced Poké Ball Economy:** Existing and new saves start with **5 Poké Balls** and earn balls across daily first care, wild KOs, Gyms, Elite Four/Champions, training minigame session caps, proper Farewells, streak milestones, and every 50 Pokédex registrations. See [Wild Encounters, Biome Exploration & Poké Balls](#wild-encounters-biome-exploration--poké-balls) below for the exact numbers.
 - **Browser Web Installer & Built-in Assets:**
-  - Live one-click browser installer at **[`https://theotherlawnchair.github.io/TamaPoke/web/`](https://theotherlawnchair.github.io/TamaPoke/web/)** (flashes our `v3.35` firmware without erasing existing saves, and uploads any of the 7 PMD SpriteCollab region sprite packs to the microSD over Web Serial).
+  - Live one-click browser installer at **[`https://theotherlawnchair.github.io/TamaPoke/web/`](https://theotherlawnchair.github.io/TamaPoke/web/)** (flashes our `v3.36` firmware without erasing existing saves, and uploads any of the 7 PMD SpriteCollab region sprite packs to the microSD over Web Serial).
   - **What's built into the firmware vs. microSD:** Game Boy chiptune music (`music.h` + `gbsynth.cpp`), Pokémon cries (`cries.h`), all 7 animated biome backgrounds (`drawScene`), battle backgrounds (`backs.h`), gym badges (`badges.h`), trainer avatars (`avatars.h`), and fonts (`uifont.h`, `cjkfont.h`) are **all compiled directly into the firmware**. Only the animated PMD SpriteCollab Pokémon sprites (`web/sprites-*.pak`, unmodified TPK2 format) are loaded onto the microSD card.
 
 ## Screens
@@ -312,7 +312,7 @@ New and migrated saves start with **5 Poké Balls** (and `0` Great / Ultra / Mas
 | Ball | Mult | Cap | How to earn |
 |---|:---:|:---:|---|
 | **Poké Ball** | `1.0×` | 25 | `+2` daily first care · `20%` chance on wild KO · `+1` Easy Gym win *(shared 2/day Gym cap)* |
-| **Great Ball** | `1.5×` | 15 | `+1` Easy E4/Champion *(shared 2/day Gym cap)* · `+1` Hard Gym win *(shared 2/day Gym cap)* · `+1` once/day hitting the `+18` session cap in any training minigame |
+| **Great Ball** | `1.5×` | 15 | `+1` Easy E4/Champion *(shared 2/day Gym cap)* · `+1` Hard Gym win *(shared 2/day Gym cap)* · `+1` once/day earning `+10` or more training in any training minigame |
 | **Ultra Ball** | `2.0×` | 10 | `+2` proper Farewell · `+2` on 7-day Streak milestones · `+1` Hard Champion clear *(once/day)* |
 | **Master Ball** | 100% | 3 | **One-time milestones:** first Hard Champion clear per region · 30-day Streak · every 50 Pokédex registrations |
 

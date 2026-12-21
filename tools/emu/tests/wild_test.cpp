@@ -316,11 +316,13 @@ int main() {
     ck(econ.balls[BALL_ULTRA] == 1 && econ.balls[BALL_MASTER] == 1,
        "Hard Champion Ultra (same day) and Master (same region) do not repeat");
 
-    // Training +18 cap Great Ball (once/day)
-    econ.trainStrength(54);               // 54/3 = 18 raw gain -> +1 Great (2)
-    ck(econ.balls[BALL_GREAT] == 2, "hitting +18 training cap awards +1 Great Ball");
-    econ.trainSpeed(36);                  // same day -> no second Great Ball
-    ck(econ.balls[BALL_GREAT] == 2, "training cap Great Ball is limited to once/day");
+    // Training +10 threshold Great Ball (once/day)
+    econ.trainStrength(27);               // 27/3 = 9 raw gain (< 10) -> no Great Ball yet
+    ck(econ.balls[BALL_GREAT] == 1, "training gain < 10 does not award Great Ball");
+    econ.trainStrength(30);               // 30/3 = 10 raw gain -> +1 Great (2)
+    ck(econ.balls[BALL_GREAT] == 2, "hitting +10 training gain awards +1 Great Ball");
+    econ.trainSpeed(20);                  // 20/2 = 10 same day -> no second Great Ball
+    ck(econ.balls[BALL_GREAT] == 2, "training Great Ball is limited to once/day");
 
     // 7-day Streak (+2 Ultra) & 30-day Streak (one-time +1 Master)
     econ.streak = 6; econ.lastCareDay = DAY1 / 86400;
