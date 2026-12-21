@@ -3,7 +3,7 @@
 [![Flash in browser](https://img.shields.io/badge/flash-in%20browser-FF6B00?logo=googlechrome&logoColor=white)](https://theotherlawnchair.github.io/TamaPoke/web/)
 [![MakerWorld](https://img.shields.io/badge/MakerWorld-3D%20case-00AE42?logo=bambulab&logoColor=white)](https://makerworld.com/es/models/2937822-tamapoke-a-pokemon-pokeball-tamagotchi)
 ![Board](https://img.shields.io/badge/board-ESP32--S3%20round%20AMOLED-E7352C?logo=espressif&logoColor=white)
-![Firmware](https://img.shields.io/badge/firmware-v3.33-8A2BE2)
+![Firmware](https://img.shields.io/badge/firmware-v3.34-8A2BE2)
 ![Code](https://img.shields.io/badge/code-MIT-blue)
 ![Languages](https://img.shields.io/badge/languages-8-FFCB05)
 [![Stars](https://img.shields.io/github/stars/TheOtherLawnchair/TamaPoke?style=flat&logo=github&color=yellow)](https://github.com/TheOtherLawnchair/TamaPoke/stargazers)
@@ -47,8 +47,14 @@ Compared to upstream [`crenberries428/TamaPoke`](https://github.com/crenberries4
 - **Endless escalating Speed Dodge Run:**
   - Replaced the short 15-second timed dodge run with an **endless 3-heart arcade run** where boulder speed (`1.0x` → `2.7x`), spawn rate, and double-rock density climb smoothly the further you get.
   - Added **golden bonus orbs (`+5 pts`)** in open lanes for risk-reward weaving, anti-teleport fairness on consecutive double-rock rows, snappier lane switching, and a `0.9 s` post-hit invulnerability window so you can reposition instead of getting combo-hit.
+- **Interactive Wild Biome Encounters, Explore Field Trips, Catching & Poké Ball Economy:**
+  - **Wild Spawns:** Unevolved base-form non-legendary Pokémon appear in the mid-ground across all 7 biomes (Meadow, Beach, Forest, Volcano, Mountain, Snow, Graveyard) on an unpredictable **30–90 minute triangular RTC timer** (10-minute silent active window + 60-second wake grace period), rolling **75% Common / 25% Rare** with a **1/64 shiny rate** (sparkle animation + `*!` badge). PSRAM-safe: passive background biome residents temporarily step aside while a wild sprite is loaded.
+  - **Wild Regions Filter (Settings):** New swipeable **Wild Regions** page in Settings (`6` pages total) with multi-select toggles for all 7 regions (Kanto–Alola). Regions missing a microSD sprite pack are automatically disabled and excluded, along with spriteless species.
+  - **Explore (Field Trip) Mode:** Open **Explore** from the hamburger menu to travel to any biome (`-10 ENE`; **Return Home** is free). A **3-tier dual-type habitat affinity matrix** (Native / Neutral / Hostile / Graveyard Spooked) governs stat drain, Restless Sleep, overnight auto-return Home, and **3-strike retreats** whenever a stat hits `≤ 10` away from home.
+  - **Wild Battles, Catching & Box-to-Active Raising:** Tapping an active wild Pokémon starts a turn-based wild battle (`-10 ENE`, or `-15 ENE` in Hostile biomes) with a **`BALL`** action opening a Poké / Great / Ultra / Master Ball picker, animated throw arc, 1–3 shake wobbles, and latched capture ball. KO wins award `+1–2` stat training + a 20% Poké Ball drop. Caught wild Pokémon are stored in the **Box** at Level 1 with `0` training and fresh standard IVs (`8–31`, shiny floor `20`), and can be chosen via **`RAISE FROM BOX`** whenever a new egg waits (while retired pets remain strictly frozen).
+  - **Rebalanced Poké Ball Economy:** Existing and new saves start with **5 Poké Balls** and earn balls across daily first care, wild KOs, Gyms, Elite Four/Champions, training minigame session caps, proper Farewells, streak milestones, and every 50 Pokédex registrations. See [Wild Encounters, Biome Exploration & Poké Balls](#wild-encounters-biome-exploration--poké-balls) below for the exact numbers.
 - **Browser Web Installer & Built-in Assets:**
-  - Live one-click browser installer at **[`https://theotherlawnchair.github.io/TamaPoke/web/`](https://theotherlawnchair.github.io/TamaPoke/web/)** (flashes our `v3.33` firmware without erasing existing saves, and uploads any of the 7 PMD SpriteCollab region sprite packs to the microSD over Web Serial).
+  - Live one-click browser installer at **[`https://theotherlawnchair.github.io/TamaPoke/web/`](https://theotherlawnchair.github.io/TamaPoke/web/)** (flashes our `v3.34` firmware without erasing existing saves, and uploads any of the 7 PMD SpriteCollab region sprite packs to the microSD over Web Serial).
   - **What's built into the firmware vs. microSD:** Game Boy chiptune music (`music.h` + `gbsynth.cpp`), Pokémon cries (`cries.h`), all 7 animated biome backgrounds (`drawScene`), battle backgrounds (`backs.h`), gym badges (`badges.h`), trainer avatars (`avatars.h`), and fonts (`uifont.h`, `cjkfont.h`) are **all compiled directly into the firmware**. Only the animated PMD SpriteCollab Pokémon sprites (`web/sprites-*.pak`, unmodified TPK2 format) are loaded onto the microSD card.
 
 ## Screens
@@ -146,9 +152,9 @@ what unlocks them (see [the numbers](#jukebox-songs-and-listening)).
 
 ### Settings
 
-Tap the name, then **Settings**. It is five swipeable pages (Time, Volume, Brightness, Language, About); swipe
+Tap the name, then **Settings**. It is six swipeable pages (Time, Volume, Brightness, Language, Wild Regions, About); swipe
 left/right to move between them, and the dots show where you are. Only the clock
-needs **OK** to apply; sound, brightness and language take effect the moment you
+needs **OK** to apply; sound, brightness, language, and wild region toggles take effect the moment you
 touch them.
 
 | Time | Volume | Brightness |
@@ -162,17 +168,16 @@ touch them.
 
 ## Status
 
-Running on hardware. Implemented: 386 species + shinies animated from microSD, full
+Running on hardware. Implemented: 809 species + shinies animated from microSD, full
 life cycle (egg by rarity → evolution → farewell/release/runaway, each gated
-behind a decision dialog), bred-Pokédex with gallery, battle stats (IVs +
+behind a decision dialog), **wild biome encounters, Explore field trips, catching, Box-to-Active raising, and Poké Ball economy**, bred-Pokédex with gallery, battle stats (IVs +
 training), retention hooks (streak / bond / medals / name), biome + real-time
-backgrounds, brace-and-block minigame, training bag, animated bath, RTC with offline
+backgrounds, brace-and-block / endless dodge-run / training-bag minigames, animated bath, RTC with offline
 progression, battery (AXP2101) and PWR button, anti-burn-in dimming,
 **sound (ES8311) with a volume slider**, adjustable **brightness**, **8 UI languages (English default)**, **starter choice on
 first run**, and a one-click **web installer**.
 
-Pending: wild encounters / battle (designed, not implemented), 3D case, soak
-test. See **Roadmap**.
+Pending: 24–48 h soak test. See **Roadmap**.
 
 ## Game manual (the actual numbers)
 
@@ -266,6 +271,50 @@ unlocked through every new egg.
 
 Listening: **+3 JOY per 5 minutes** awake with a song audible, capped at **30
 minutes a day** (+18). Asleep, the song stops, so there is no listening joy.
+
+### Wild Encounters, Biome Exploration & Poké Balls
+
+#### Wild spawn rules & RTC timer
+- **Eligible pool:** Unevolved base-form Pokémon only (`R_COMUN` / `R_RARO`). Evolutions, Legendaries/Mythicals, spriteless species (`noart.h`), and regions unchecked in **Settings → Wild Regions** (or missing their microSD sprite pack) are excluded.
+- **Rarity & shinies:** **75% Common / 25% Rare** within the active biome and enabled regions (falling back cleanly if only one tier is present). **1/64 shiny chance** — shiny wild spawns animate with golden sparkles and a `*!` badge on the home screen.
+- **Unpredictable RTC timer:** Each wait uses a triangular distribution from **30 to 90 minutes** (peaking at 60 minutes), persisted in NVS across sleep and reboots.
+- **10-minute silent window & 60 s wake grace:** A wild Pokémon stays for **10 minutes** strictly on the RTC clock whether the screen is on or off. Missing it despawns silently and schedules the next 30–90 min wait. Waking the screen while a wild Pokémon has `< 60 s` left extends the window to 60 seconds so it never vanishes in your face.
+- **Suppression & travel:** Wild spawns never interrupt eggs, sleep, or Evolution/Farewell/Runaway decision prompts. Changing biomes never resets or accelerates the wait timer; traveling while a wild Pokémon is on screen despawns it and rolls the next 30–90 min wait.
+
+#### Explore (Field Trip) mode & habitat affinity
+Open **☰ → Explore** to travel to any of the 7 biomes (**−10 ENE**; **Return Home** is free). Affinity is checked against **both** of your active Pokémon's types (**Native** overrides **Hostile**; otherwise **Neutral**):
+
+| Biome | Native types | Hostile types |
+|---|---|---|
+| **Meadow** | Normal, Electric, Fighting, Poison, Psychic, Fairy, Flying | None |
+| **Beach** | Water, Dragon | Fire, Ground, Rock |
+| **Forest** | Grass, Bug, Dark | None |
+| **Volcano** | Fire | Ice, Water, Grass, Bug |
+| **Mountain** | Rock, Ground, Steel | Electric, Grass, Bug |
+| **Snow** | Ice | Fire, Grass, Bug, Dragon, Ground |
+| **Graveyard** | Ghost, Dark, Psychic | All other types (**Spooked**) |
+
+- **Native (Home or matching biome):** `1.0×` drain, normal passive wellbeing DEF gain, normal sleep, no stress retreats.
+- **Neutral (Away):** `1.25×` FOOD, `1.5×` ENE, `1.0×` JOY drain; no passive DEF gain; daytime manual sleep recovers `+4 ENE/min` (cap `80`).
+- **Hostile (Away):** `1.5×` FOOD, `2.0×` ENE, `2.0×` JOY drain (**Graveyard Spooked:** `1.0×` FOOD, `1.25×` ENE, `2.5×` JOY); no passive DEF gain; wild battles cost **−15 ENE** (vs. **−10 ENE**); daytime manual sleep is **Restless Sleep** (`+3 ENE/min` cap `60`, `−0.5 JOY/min`).
+- **Overnight auto-sleep (00:00–06:00, screen off):** Automatically brings your pet back **Home** before sleeping so overnight sleep never causes hostile wipes.
+- **Retreats & 3-strike lockout:** If any stat hits **≤ 10** while away in a Neutral or Hostile biome (including during Restless Sleep), your pet takes the normal care slip-up (`+1` evolution delay, `−1` bond), immediately flees **Home**, and increments its strike counter (**Retreats: X/3**). At **3/3**, that Pokémon refuses away travel for the rest of its life.
+
+#### Wild battles, catching & Box-to-Active raising
+- **Wild battles:** Tap the wild Pokémon on screen to fight (level `clamp(pet.level + rand(-4..+2), 1, 75)` with legal level-up moves and the classic Wild Battle theme). Choose **`BALL`** in wild battles to pick a ball; catch chance is:
+  `base (0.50 Common / 0.18 Rare) × HP factor (1.0–3.0×) × Status (2.0× Sleep/Freeze, 1.5× Para/Burn/Poison) × Ball (1.0× / 1.5× / 2.0×)`, clamped to `[5%, 95%]` (**Master Ball = 100%**).
+- **KO & loss outcomes:** Winning by KO grants **+1–2 training points** in the foe's highest base stat (or a random non-maxed trainable stat if HP is highest, clamped to IV ceiling) plus a **20% chance** for `+1 Poké Ball`. Losing costs **−10 JOY / −10 ENE** and the wild Pokémon flees.
+- **Box-to-Active raising:** Caught wild Pokémon register in the Pokédex (normal/shiny separately), roll standard IVs (`8–31`, shiny floor `20`, no streak/bond bonus), start at **Lv. 1** with **0 training**, and go into the **Box** (if full, prompts to replace a Box slot or let it go—never silently overwrites). Whenever a new egg is waiting (after your first starter), tap **`RAISE FROM BOX`** (or open its Box detail sheet and tap **`RAISE`**) to raise that wild base form from Level 1 as your new companion. Retired pets remain strictly frozen.
+
+#### Poké Ball economy
+New and migrated saves start with **5 Poké Balls** (and `0` Great / Ultra / Master). Current counts appear on the Trainer card and inside the battle `BALL` bag:
+
+| Ball | Mult | Cap | How to earn |
+|---|:---:|:---:|---|
+| **Poké Ball** | `1.0×` | 25 | `+2` daily first care · `20%` chance on wild KO · `+1` Easy Gym win *(shared 2/day Gym cap)* |
+| **Great Ball** | `1.5×` | 15 | `+1` Easy E4/Champion *(shared 2/day Gym cap)* · `+1` Hard Gym win *(shared 2/day Gym cap)* · `+1` once/day hitting the `+18` session cap in any training minigame |
+| **Ultra Ball** | `2.0×` | 10 | `+2` proper Farewell · `+2` on 7-day Streak milestones · `+1` Hard Champion clear *(once/day)* |
+| **Master Ball** | 100% | 3 | **One-time milestones:** first Hard Champion clear per region · 30-day Streak · every 50 Pokédex registrations |
 
 ### Eggs & who you get (spawn odds)
 - **First ever pet:** you pick a starter — **Bulbasaur / Charmander / Squirtle**.
@@ -824,19 +873,16 @@ runaway-ready state) · `WIPE` (factory reset → new game) · `BEEP` (audio tes
 `MISS <n>` (set care mistakes; 0 forgives the evolution delay) · `EVOPEN <n>` (set/clear the inherited early-retire evolution delay) · `TR <atk> <def> <spd>` (set training, clamped to the IV ceiling) · `EGGSET <dex>` (change the species in the waiting egg without hatching it) ·
 `MUSIC` / `MUSIC <n>` / `MUSIC OFF` (list, loop or stop a tune) · `TUNES` / `TUNES ALL`
 (the jukebox's unlocks; ALL unlocks every song) ·
-`BIOME <0-6>` (force a scenery biome) · `TIME <epoch>` / `RTCSET <epoch>` · `HEALTH` (uptime + heap for the soak test) ·
+`BIOME <0-6>` (force a scenery biome) · `WILD` / `WILD <dex> [shiny]` (immediately spawn a wild encounter) · `WILDINFO` (inspect spawn timer, biome, affinity, retreats, enabled regions & ball counts) · `EXPLORE <0-6>` / `HOME` (travel to a biome or return home) · `BALLS <poke> <great> <ultra> <master>` (set Poké Ball inventory) · `TIME <epoch>` / `RTCSET <epoch>` · `HEALTH` (uptime + heap for the soak test) ·
 `LS` / `PUT` (SD files).
 
 To test fast: lower `PET_TICK_MS`, `MINUTES_PER_LEVEL` and `FAREWELL_AGE_MIN` in `pet.h`.
 
 ## Roadmap
 
-- **Wild encounters / battle** — designed (see project memory): resolution by
-  ATK/DEF/SPD with PMD Attack/Hurt animations, trainer rank as endgame. Style
-  still to pick (auto / timing / turn-based).
 - **Soak test** 24–48 h (instrumentation ready: `HEALTH` command/heartbeat).
 
-*(Done: 3D-printed case [published on MakerWorld](https://makerworld.com/es/models/2937822-tamapoke-a-pokemon-pokeball-tamagotchi); repo public with the browser installer + one-click sprite bundle.)*
+*(Done: Interactive wild biome encounters, Explore field trips, catching, Box-to-Active raising & Poké Ball economy; 3D-printed case [published on MakerWorld](https://makerworld.com/es/models/2937822-tamapoke-a-pokemon-pokeball-tamagotchi); repo public with the browser installer + one-click sprite bundle.)*
 
 ## Community forks
 
