@@ -39,7 +39,7 @@
 
 // Version del firmware. Subir este numero en cada release (y manifest.json para
 // el instalador web). Se muestra en la pantalla de ajustes y por serie al arrancar.
-#define FW_VERSION "3.34"
+#define FW_VERSION "3.35"
 #define PET_CRY_GAP_MS 6000  // minimum time between cries from petting
 
 Arduino_DataBus *bus = new Arduino_ESP32QSPI(
@@ -762,8 +762,9 @@ void drawLogo(int cy) {
 }
 
 void drawSplash() {
-  gfx->fillScreen(RGB565_BLACK);
-  gfx->fillCircle(CX, CY, 231, UI_BG_DAY);
+  // Fill directly with UI_BG_DAY (never clear to BLACK first, so an overlapping
+  // QSPI flush on the round AMOLED panel can never catch a half-painted black frame).
+  gfx->fillScreen(UI_BG_DAY);
   drawLogo(CY);
   uiText(UIF_TINY, CX, CY + LOGO_H / 2 + 24, "by C.R.", UI_TRACK_TEXT, 1);   // quiet credit
   gfx->flush();
@@ -901,13 +902,14 @@ void loop() {
   ensureMon();
 
   // Wild encounter RTC timer (silent 10-min active window & 30-90 min waits).
+  // Checked once per second (never unthrottled in loop) so I2C stays quiet.
   static uint32_t lastWildCheck = 0;
   if (!battleOpen && now - lastWildCheck >= 1000) {
     lastWildCheck = now;
     uint32_t ep = rtcEpoch();
     if (ep > 0) pet.updateWildSpawn(ep);
+    ensureWildMon();
   }
-  ensureWildMon();
 
   // A sprite pack can arrive long after the card was mounted: the web installer
   // streams it over PUT into the FIRMWARE THAT IS ALREADY RUNNING. gRegionArt was
@@ -948,6 +950,7 @@ void loop() {
       if (!screenOff) {
         lastInteract = now;
         pet.onScreenWake(rtcEpoch());
+        ensureWildMon();
       }
     }
   }
@@ -987,10 +990,11 @@ void loop() {
 
   // 85 ms in game/bag: safe margin so the redraw does not step on the DMA
   // send of the previous frame (at 40-65 ms it overlapped and caused black flashes; with
-  // large sprites drawing takes longer, so a cushion is left)
+  // large sprites drawing takes longer, so a cushion is left). Stamp lastRender
+  // AFTER render() so heavy frames never shorten the post-flush cool-down.
   if (now - lastRender >= (uint32_t)((gameOpen || sackOpen || spdOpen) ? 85 : 100)) {
-    lastRender = now;
     render();
+    lastRender = millis();
   }
 }
 
@@ -1194,6 +1198,7 @@ void handleSerial() {
     int dex = 0, sh = -1;
     if (line.length() > 5) sscanf(line.c_str() + 5, "%d %d", &dex, &sh);
     if (pet.forceWildSpawn((int16_t)dex, (int8_t)sh, rtcEpoch())) {
+      ensureWildMon();
       Serial.printf("wild=#%d %s Lv.%u%s biome=%u\n", pet.wildDex,
                     DEX_TBL[pet.wildDex].name, (unsigned)pet.wildLevel,
                     pet.wildShiny ? " *SHINY*" : "", (unsigned)pet.activeBiome());
@@ -1466,6 +1471,7 @@ void handleTouch() {
     if (screenOff) {
       pet.setScreenOff(false);        // waking the screen wakes it
       pet.onScreenWake(rtcEpoch());   // 60s grace period for active wild spawns
+      ensureWildMon();
     }
     screenOff = false;
     lastInteract = millis();
@@ -1580,8 +1586,9 @@ void onSwipeV(int dir) {
 // RELEASE, which is irreversible and therefore always asks first.
 void renderMonSheet(const PartyMon &m, bool fromBox) {
   const DexEntry &d = DEX_TBL[m.dex];
-  gfx->fillScreen(RGB565_BLACK);
-  gfx->fillCircle(CX, CY, 231, UI_BG_DAY);
+  // Fill directly with UI_BG_DAY (never clear to BLACK first, so an overlapping
+  // QSPI flush on the round AMOLED panel can never catch a half-painted black frame).
+  gfx->fillScreen(UI_BG_DAY);
   char head[36];
   snprintf(head, sizeof(head), "%s%s Lv.%u", m.shiny ? "*" : "",
            m.nick[0] ? m.nick : d.name, (unsigned)m.level);
@@ -3913,8 +3920,9 @@ void drawScene(uint8_t biome, uint32_t now, bool night) {
 const UiFont &uiFitAll(const UiFont &f, const char *const *s, const int *maxW, int n);   // defined with uiTextFit
 
 void renderStarterSelect() {
-  gfx->fillScreen(RGB565_BLACK);
-  gfx->fillCircle(CX, CY, 231, UI_BG_DAY);
+  // Fill directly with UI_BG_DAY (never clear to BLACK first, so an overlapping
+  // QSPI flush on the round AMOLED panel can never catch a half-painted black frame).
+  gfx->fillScreen(UI_BG_DAY);
   const char *t = T(S_CHOOSE_STARTER);
   uiTextFit(UIF_SMALL, CX, 82, t, UI_INK, 1, 300);
   // the three names share one size: the longest one decides it
@@ -4930,8 +4938,9 @@ static void drawSlider(int v, int lo, int hi) {
 }
 
 void renderClock() {
-  gfx->fillScreen(RGB565_BLACK);
-  gfx->fillCircle(CX, CY, 231, UI_BG_DAY);
+  // Fill directly with UI_BG_DAY (never clear to BLACK first, so an overlapping
+  // QSPI flush on the round AMOLED panel can never catch a half-painted black frame).
+  gfx->fillScreen(UI_BG_DAY);
 
   if (settingsPage == SET_TIME) {
     settingsTitle(T(S_SET_TIME));
@@ -5491,8 +5500,9 @@ int16_t pickTargetDex() {
 }
 
 void renderMovePick() {
-  gfx->fillScreen(RGB565_BLACK);
-  gfx->fillCircle(CX, CY, 231, UI_BG_DAY);
+  // Fill directly with UI_BG_DAY (never clear to BLACK first, so an overlapping
+  // QSPI flush on the round AMOLED panel can never catch a half-painted black frame).
+  gfx->fillScreen(UI_BG_DAY);
   uiTextFit(UIF_SMALL, CX, 56, T(S_MOVE_PICK), UI_INK, 1, 230);
 
   uint8_t all[64];
@@ -6207,8 +6217,9 @@ static void btlEaseBars() {
 // message box as "It's super effective!", with the badge awarded silently.
 void renderWin() {
   const Trainer &t = BTL_TRAINERS[btlTrainer];
-  gfx->fillScreen(RGB565_BLACK);
-  gfx->fillCircle(CX, CY, 231, UI_BG_DAY);
+  // Fill directly with UI_BG_DAY (never clear to BLACK first, so an overlapping
+  // QSPI flush on the round AMOLED panel can never catch a half-painted black frame).
+  gfx->fillScreen(UI_BG_DAY);
 
   uiTextFit(UIF_BIG, CX, 75, T(S_BTL_WIN), UI_BAR_WARN, 1, 300);
 
@@ -6270,7 +6281,7 @@ void renderWin() {
 void renderBattle() {
   if (btlWinUntil) { renderWin(); return; }
   btlEaseBars();
-  gfx->fillScreen(RGB565_BLACK);
+  gfx->fillRect(0, 0, 466, 30, RGB565_BLACK);
   drawBattleBack();
   // the lower band stays flat so the move grid and the HP text keep their
   // contrast against it
@@ -6792,8 +6803,9 @@ static void renderPlayerMedals() {
 }
 
 void renderPlayer() {
-  gfx->fillScreen(RGB565_BLACK);
-  gfx->fillCircle(CX, CY, 231, UI_BG_DAY);
+  // Fill directly with UI_BG_DAY (never clear to BLACK first, so an overlapping
+  // QSPI flush on the round AMOLED panel can never catch a half-painted black frame).
+  gfx->fillScreen(UI_BG_DAY);
   if (playerPage < GYM_REGIONS) renderPlayerBadges();
   else renderPlayerMedals();
 
@@ -7197,8 +7209,9 @@ static void drawPickCell(uint8_t n, int x, int y, uint8_t capLvl) {
 }
 
 void renderPick() {
-  gfx->fillScreen(RGB565_BLACK);
-  gfx->fillCircle(CX, CY, 231, UI_BG_DAY);
+  // Fill directly with UI_BG_DAY (never clear to BLACK first, so an overlapping
+  // QSPI flush on the round AMOLED panel can never catch a half-painted black frame).
+  gfx->fillScreen(UI_BG_DAY);
   uint8_t cap = squadCap(pickTrainer, pickHard);
   uint8_t top = 0;          // the level cap shown on each cell; 0 = uncapped
   char head[40];
@@ -7291,8 +7304,9 @@ void pickTap(int16_t x, int16_t y) {
 // protocol does the rest. There is no MAC entry because there is no keyboard
 // worth typing one on.
 void renderLan() {
-  gfx->fillScreen(RGB565_BLACK);
-  gfx->fillCircle(CX, CY, 231, UI_BG_DAY);
+  // Fill directly with UI_BG_DAY (never clear to BLACK first, so an overlapping
+  // QSPI flush on the round AMOLED panel can never catch a half-painted black frame).
+  gfx->fillScreen(UI_BG_DAY);
   uiText(UIF_SMALL, CX, 58, T(S_LAN), UI_INK, 1);
 
   const char *msg = T(S_LAN_PICK);
@@ -7411,8 +7425,9 @@ void lanTap(int16_t x, int16_t y) {
 
 // ---------- gym list ----------
 void renderGyms() {
-  gfx->fillScreen(RGB565_BLACK);
-  gfx->fillCircle(CX, CY, 231, UI_BG_DAY);
+  // Fill directly with UI_BG_DAY (never clear to BLACK first, so an overlapping
+  // QSPI flush on the round AMOLED panel can never catch a half-painted black frame).
+  gfx->fillScreen(UI_BG_DAY);
   // The ladder's own region in the title, since a vertical swipe moves between
   // three of them and "GYMS" alone would not say which you are looking at.
   char title[28];
@@ -7594,8 +7609,9 @@ static void renderRegionPick(uint8_t mode) {
   uint8_t pages = rpickPageCount(mode);
   if (rpickPage >= pages) rpickPage = 0;
   uint8_t first = (uint8_t)(rpickPage * RPICK_PER_PAGE);
-  gfx->fillScreen(RGB565_BLACK);
-  gfx->fillCircle(CX, CY, 231, UI_BG_DAY);
+  // Fill directly with UI_BG_DAY (never clear to BLACK first, so an overlapping
+  // QSPI flush on the round AMOLED panel can never catch a half-painted black frame).
+  gfx->fillScreen(UI_BG_DAY);
   char ttl[40];
   if (mode == RPICK_FOR_START) snprintf(ttl, sizeof(ttl), "%s", T(S_CHOOSE_REGION));
   else if (forGyms) snprintf(ttl, sizeof(ttl), "%s", T(S_GYMS));
@@ -7688,8 +7704,9 @@ static int regionPickTap(int16_t x, int16_t y, uint8_t mode) {
 
 // ---------- level-up learn prompt ----------
 void renderLearn() {
-  gfx->fillScreen(RGB565_BLACK);
-  gfx->fillCircle(CX, CY, 231, UI_BG_DAY);
+  // Fill directly with UI_BG_DAY (never clear to BLACK first, so an overlapping
+  // QSPI flush on the round AMOLED panel can never catch a half-painted black frame).
+  gfx->fillScreen(UI_BG_DAY);
   uint8_t mv = pet.learnOffer();
   char head[40];
   const char *nm = pet.nick[0] ? pet.nick : DEX_TBL[pet.speciesId].name;
@@ -7782,8 +7799,9 @@ void renderCardProgress() {
 }
 
 void renderCard() {
-  gfx->fillScreen(RGB565_BLACK);
-  gfx->fillCircle(CX, CY, 231, UI_BG_DAY);
+  // Fill directly with UI_BG_DAY (never clear to BLACK first, so an overlapping
+  // QSPI flush on the round AMOLED panel can never catch a half-painted black frame).
+  gfx->fillScreen(UI_BG_DAY);
   if (cardPage == 0) renderCardProfile();
   else if (cardPage == 1) renderCardStats();
   else if (cardPage == 2) renderCardMoves();
@@ -7954,8 +7972,9 @@ static void jukeIcon(int cx, int cy, bool playing, uint16_t col) {
 }
 
 void renderJukebox() {
-  gfx->fillScreen(RGB565_BLACK);
-  gfx->fillCircle(CX, CY, 231, UI_BG_DAY);
+  // Fill directly with UI_BG_DAY (never clear to BLACK first, so an overlapping
+  // QSPI flush on the round AMOLED panel can never catch a half-painted black frame).
+  gfx->fillScreen(UI_BG_DAY);
   uiTextFit(UIF_MID, CX, 70, T(S_JUKEBOX), UI_INK, 1, 280);
   uint8_t on = audioCurrentTrack();
   for (uint8_t i = 0; i < JUKE_PER_PAGE; i++) {
@@ -8040,8 +8059,9 @@ void renderTrain() {
 // and then a box slot, which swaps them -- so one gesture covers deposit,
 // withdraw and exchange rather than needing three.
 void renderBox() {
-  gfx->fillScreen(RGB565_BLACK);
-  gfx->fillCircle(CX, CY, 231, UI_BG_DAY);
+  // Fill directly with UI_BG_DAY (never clear to BLACK first, so an overlapping
+  // QSPI flush on the round AMOLED panel can never catch a half-painted black frame).
+  gfx->fillScreen(UI_BG_DAY);
   char head[32];
   snprintf(head, sizeof(head), T(S_BOX_FMT), party.boxCount(), BOX_SLOTS);
   uiTextFit(UIF_SMALL, CX, 54, head, UI_INK, 1, 260);
@@ -8202,8 +8222,9 @@ void drawPartySlot(int i, int x, int y) {
 }
 
 void renderParty() {
-  gfx->fillScreen(RGB565_BLACK);
-  gfx->fillCircle(CX, CY, 231, UI_BG_DAY);
+  // Fill directly with UI_BG_DAY (never clear to BLACK first, so an overlapping
+  // QSPI flush on the round AMOLED panel can never catch a half-painted black frame).
+  gfx->fillScreen(UI_BG_DAY);
 
   char head[24];
   snprintf(head, sizeof(head), T(S_PARTY_FMT), party.count());
@@ -8274,8 +8295,9 @@ void openKeyboardFor(uint8_t target) {
 void openKeyboard() { openKeyboardFor(KB_PET); }
 
 void renderKeyboard() {
-  gfx->fillScreen(RGB565_BLACK);
-  gfx->fillCircle(CX, CY, 231, UI_BG_DAY);
+  // Fill directly with UI_BG_DAY (never clear to BLACK first, so an overlapping
+  // QSPI flush on the round AMOLED panel can never catch a half-painted black frame).
+  gfx->fillScreen(UI_BG_DAY);
   uiTextFit(UIF_SMALL, CX, 70, T(S_NAME), UI_INK, 1, 240);
   // current buffer
   gfx->fillRoundRect(83, 84, 300, 40, 8, UI_WHITE);
@@ -8337,8 +8359,7 @@ void drawThumb(const uint8_t *b, int x, int y, int s, bool sil) {
 
 void renderGallery() {
   if (galleryDetail) {  // detail view: always redrawn (animated)
-    gfx->fillScreen(RGB565_BLACK);
-    gfx->fillCircle(CX, CY, 231, UI_BG_DAY);
+    gfx->fillScreen(UI_BG_DAY);
     const DexEntry &d = DEX_TBL[galleryDetail];
     bool reg = pet.isRegistered(galleryDetail);
     char head[24];
@@ -8360,8 +8381,9 @@ void renderGallery() {
   if (!galleryDirty) return;  // the grid is static
   galleryDirty = false;
 
-  gfx->fillScreen(RGB565_BLACK);
-  gfx->fillCircle(CX, CY, 231, UI_BG_DAY);
+  // Fill directly with UI_BG_DAY (never clear to BLACK first, so an overlapping
+  // QSPI flush on the round AMOLED panel can never catch a half-painted black frame).
+  gfx->fillScreen(UI_BG_DAY);
   // the region's own name and its own tally: "how much of Johto have I seen"
   // is the question you are actually asking here
   char head[32];
@@ -9352,8 +9374,9 @@ void drawHostileCue(uint32_t now) {
 #define EXP_CELL_Y(i) (EXP_Y0 + ((i) / 2) * (EXP_H + EXP_YGAP))
 
 void renderExplore() {
-  gfx->fillScreen(RGB565_BLACK);
-  gfx->fillCircle(CX, CY, 231, UI_BG_DAY);
+  // Fill directly with UI_BG_DAY (never clear to BLACK first, so an overlapping
+  // QSPI flush on the round AMOLED panel can never catch a half-painted black frame).
+  gfx->fillScreen(UI_BG_DAY);
   uiTextFit(UIF_MID, CX, 56, T(S_EXPLORE), UI_INK, 1, 240);
 
   char sub[40];

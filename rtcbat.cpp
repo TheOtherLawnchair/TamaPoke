@@ -10,16 +10,34 @@ static XPowersPMU pmu;
 static bool rtcOk = false;
 static bool pmuOk = false;
 
+// Cache PCF85063 I2C reads for 30 s and advance by millis() in between.
+// CST9217 (touch), AXP2101 (PMU), ES8311 (audio), and PCF85063 (RTC) all share
+// Wire; polling the RTC over I2C inside loop()/render() saturates the bus and
+// causes touch/swipe stutter and wake-up hitches.
+static uint32_t rtcCacheEpoch = 0;
+static uint32_t rtcCacheMs = 0;
+static bool rtcCacheValid = false;
+
 bool rtcBegin() {
   rtcOk = rtc.begin(Wire, IIC_SDA, IIC_SCL);
+  rtcCacheValid = false;
   if (!rtcOk) Serial.println("PCF85063 not detected");
   return rtcOk;
 }
 
 uint32_t rtcEpoch() {
   if (!rtcOk) return 0;
+  uint32_t now = millis();
+  if (rtcCacheValid && (now - rtcCacheMs) < 30000UL) {
+    return rtcCacheEpoch ? (rtcCacheEpoch + (now - rtcCacheMs) / 1000UL) : 0;
+  }
   RTC_DateTime t = rtc.getDateTime();
-  if (t.getYear() < 2025 || t.getYear() > 2120) return 0;  // no valid time
+  rtcCacheMs = now;
+  rtcCacheValid = true;
+  if (t.getYear() < 2025 || t.getYear() > 2120) {
+    rtcCacheEpoch = 0;
+    return 0;  // no valid time
+  }
   struct tm tmv = {};
   tmv.tm_year = t.getYear() - 1900;
   tmv.tm_mon = t.getMonth() - 1;
@@ -28,7 +46,8 @@ uint32_t rtcEpoch() {
   tmv.tm_min = t.getMinute();
   tmv.tm_sec = t.getSecond();
   time_t e = mktime(&tmv);  // default TZ = UTC, consistent with gmtime_r
-  return e > 0 ? (uint32_t)e : 0;
+  rtcCacheEpoch = e > 0 ? (uint32_t)e : 0;
+  return rtcCacheEpoch;
 }
 
 void rtcSetEpoch(uint32_t e) {
@@ -38,6 +57,9 @@ void rtcSetEpoch(uint32_t e) {
   gmtime_r(&tt, &tmv);
   rtc.setDateTime(RTC_DateTime(tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday,
                                tmv.tm_hour, tmv.tm_min, tmv.tm_sec));
+  rtcCacheEpoch = e;
+  rtcCacheMs = millis();
+  rtcCacheValid = true;
 }
 
 bool batBegin() {
