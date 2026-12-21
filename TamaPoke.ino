@@ -314,7 +314,6 @@ void drawMiniBall(int cx, int cy, int r, uint8_t type);
 void unloadBiomeResidents();
 void ensureWildMon();
 void drawWildEncounter(uint32_t now);
-void drawAwayIndicator(uint32_t now);
 void drawHostileCue(uint32_t now);
 const char *biomeName(uint8_t b);
 const char *ballName(uint8_t b);
@@ -2267,14 +2266,6 @@ void onTap(int16_t x, int16_t y) {
     if (!pet.isEgg()) audioCry(pet.speciesId);   // it just hatched
     return;
   }
-  // Away indicator pill on left mid-sky: opens Explore directly
-  if (pet.isAway() && !pet.sleeping &&
-      x >= 44 && x <= 176 && y >= 108 && y <= 144) {
-    exploreOpen = true;
-    exploreMsgUntil = 0;
-    sfxPlay(SFX_TAP);
-    return;
-  }
   // Active wild encounter in mid-ground right: tap to launch wild battle
   if (pet.wildActive(rtcEpoch()) &&
       x >= 304 && x <= 400 && y >= 156 && y <= 254) {
@@ -4167,7 +4158,6 @@ void render() {
     drawHeader(name, gNight ? UI_INK_NIGHT : nameOnSky(d.accent), (st && st[0]) ? st : lvl);
     drawStreakBadge();
     uint32_t nowMs = millis();
-    drawAwayIndicator(nowMs);
     drawWildEncounter(nowMs);
     drawPet();
     drawHostileCue(nowMs);
@@ -5679,6 +5669,7 @@ void startLinkBattle() {
   btlYou = btlSquad[0];
   btlLink = true;
   btlWild = false;
+  btlWildCaught = false;
   btlBallAnim = 0;
   btlLinkHost = lan.isHost;
   btlTrainer = -1;
@@ -5691,6 +5682,7 @@ void startLinkBattle() {
   btlMyAct = 0;
   btlMsgCount = 0;
   btlWild = false;
+  btlWildCaught = false;
   btlBallAnim = 0;
   btlOver = false;
   btlWon = false;
@@ -5721,6 +5713,7 @@ void startTrainerBattle(uint8_t idx, bool hard) {
   if (!btlSquadN) return;
   btlTrainer = (int8_t)idx;
   btlWild = false;
+  btlWildCaught = false;
   btlBallAnim = 0;
   btlHard = hard;
   btlFoeAt = 0;
@@ -5760,6 +5753,7 @@ void startBattle(int16_t dex, uint8_t lvl) {
   combatantFromPet(btlFoe, foe);
   btlMsgCount = 0;
   btlWild = false;
+  btlWildCaught = false;
   btlBallAnim = 0;
   btlOver = false;
   btlWon = false;
@@ -6173,7 +6167,7 @@ static void btlSide(int tx, int ty, int sx, int sy, const Combatant &c, uint8_t 
     ox += ((left / 50) % 2) ? 5 : -5;      // jitter
   }
 
-  if (who == 1 && btlBallAnim >= 2) return;  // foe is inside the shaking Poke Ball
+  if (who == 1 && (btlBallAnim >= 2 || btlWildCaught)) return;  // foe is inside the Poke Ball
   // Real PMD playback when the sprite streamed: attack while lunging, hurt
   // while flinching, idle otherwise. `has()` guards every one, because not
   // every species ships every action -- falling through to idle, and to the
@@ -6339,6 +6333,7 @@ void renderBattle() {
           wildBoxFull = true;
         }
         btlSay(T(S_CAUGHT_FMT), btlFoe.name);
+        drawMiniBall(324, 136, 12, btlBallType);
       } else {
         sfxPlay(SFX_DENY);
         btlSay("%s", T(S_BROKE_FREE));
@@ -6352,6 +6347,12 @@ void renderBattle() {
     uiTextFit(UIF_SMALL, CX, BTL_GRID_Y + 56, l, UI_INK, 1, 300);
     gfx->flush();
     return;
+  }
+  // Keep the latched Poke Ball resting on screen after a successful capture
+  // until the player dismisses the "Gotcha!" message.
+  if (btlWildCaught) {
+    gfx->fillRoundRect(310, 145, 28, 7, 3, C565(0x30, 0x38, 0x30));
+    drawMiniBall(324, 136, 12, btlBallType);
   }
 
   // Waiting on the other device. Without this the screen is identical to the
@@ -6556,7 +6557,7 @@ static void btlRun() {
   sfxPlay(SFX_DENY);
   btlFreeSprites();
   audioMusic(MUS_NONE);
-  if (btlWild) { pet.clearWildSpawn(rtcEpoch()); btlWild = false; }
+  if (btlWild) { pet.clearWildSpawn(rtcEpoch()); btlWild = false; btlWildCaught = false; }
   if (btlLink) { lanLeave(); btlLink = false; lanOpen = true; }
   battleOpen = false;
   btlMenu = 0;
@@ -6580,6 +6581,7 @@ void battleTap(int16_t x, int16_t y) {
       audioMusic(MUS_NONE);
       battleOpen = false;
       btlWild = false;
+      btlWildCaught = false;
       // Back to the LAN screen rather than all the way out: that is where a
       // rematch is offered, and re-pairing for every fight would be tedious.
       if (btlLink) { btlLink = false; lanOpen = true; }
@@ -9311,25 +9313,6 @@ void drawWildEncounter(uint32_t now) {
       gfx->drawFastVLine(sx, sy - r, r * 2 + 1, col);
     }
   }
-}
-
-void drawAwayIndicator(uint32_t now) {
-  if (!pet.isAway() || pet.isEgg() || pet.ceremony != CER_NONE) return;
-  uint8_t aff = pet.currentAffinity();
-  bool hostile = (aff == AFF_HOSTILE);
-  bool spooked = hostile && (pet.activeBiome() == BIOME_GRAVEYARD);
-  int x = 48, y = 114, w = 122, h = 24;
-  uint16_t bg = hostile ? C565(0xc8, 0x38, 0x30)
-                : (aff == AFF_NATIVE) ? UI_BAR_OK : C565(0x3a, 0x76, 0x92);
-  bool pulse = hostile && ((now / 500) % 2 == 0);
-  gfx->fillRoundRect(x, y, w, h, 10, bg);
-  gfx->drawRoundRect(x, y, w, h, 10, pulse ? 0xFFE0 : UI_WHITE);
-  // Small compass diamond icon on the left
-  int cx = x + 13, cy = y + h / 2;
-  gfx->fillTriangle(cx, cy - 6, cx + 5, cy, cx - 5, cy, 0xFFE0);
-  gfx->fillTriangle(cx, cy + 6, cx + 5, cy, cx - 5, cy, UI_WHITE);
-  const char *lbl = spooked ? T(S_AFF_SPOOKED) : biomeName(pet.activeBiome());
-  uiTextFit(UIF_TINY, x + 22 + (w - 26) / 2, y + 17, lbl, UI_WHITE, 1, w - 28);
 }
 
 void drawHostileCue(uint32_t now) {
