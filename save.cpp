@@ -33,6 +33,12 @@ const SaveField SAVE_FIELDS[] = {
   { "tune", SK_U16 },   { "lsnm", SK_U8 },    { "lsnd", SK_U32 },
   { "medal", SK_U16 },  { "tmedal", SK_U16 }, { "mstone", SK_U16 },
   { "ghi", SK_U16 },    { "shi", SK_U16 },    { "qhi", SK_U16 },
+  // wild encounters, explore field trips, and Poke Ball economy
+  { "wreg", SK_U16 },   { "wspn", SK_U32 },   { "wend", SK_U32 },
+  { "wdex", SK_I16 },   { "wlvl", SK_U8 },    { "wshy", SK_BOOL },
+  { "abio", SK_I8 },    { "rtrt", SK_U8 },    { "balls", SK_BYTES },
+  { "gbday", SK_U32 },  { "gbcnt", SK_U8 },   { "tbday", SK_U32 },
+  { "hcday", SK_U32 },  { "mflg", SK_U32 },
   // the banked creatures
   { "party", SK_BYTES }, { "box", SK_BYTES },
   // settings, so a restored device plays the way it did

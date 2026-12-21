@@ -114,10 +114,22 @@ bool Party::boxAdd(const PartyMon &m) {
   return true;
 }
 
+void Party::boxReplaceAt(uint8_t i, const PartyMon &m) {
+  if (i >= BOX_SLOTS) return;
+  box[i] = m;
+  boxSave();
+}
+
 void Party::boxReleaseAt(uint8_t i) {
   if (i >= BOX_SLOTS) return;
   box[i] = PartyMon();
   boxSave();
+}
+
+bool Party::hasWildUntrainedInBox() const {
+  for (int i = 0; i < BOX_SLOTS; i++)
+    if (box[i].isWildUntrained()) return true;
+  return false;
 }
 
 void Party::swapPartyBox(uint8_t partyIdx, uint8_t boxIdx) {

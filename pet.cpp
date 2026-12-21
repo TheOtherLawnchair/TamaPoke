@@ -107,6 +107,14 @@ void Pet::begin() {
   memset(dexShinyReg, 0, sizeof(dexShinyReg));
   for (int i = 0; i < REGION_COUNT; i++) eggByRegion[i] = 0;
   tunes = 0; listenMin = 0; listenDay = 0;
+  wildRegions = WILD_REGION_ALL_MASK;
+  nextSpawnEpoch = 0; spawnEndEpoch = 0;
+  wildDex = 0; wildLevel = 1; wildShiny = false;
+  awayBiome = -1; retreatCount = 0;
+  drainAccumFood = drainAccumEne = drainAccumJoy = restlessJoyAccum = 0;
+  balls[BALL_POKE] = 5; balls[BALL_GREAT] = 0;
+  balls[BALL_ULTRA] = 0; balls[BALL_MASTER] = 0;
+  gymBallDay = 0; gymBallCount = 0; trBallDay = 0; hcBallDay = 0; masterFlags = 0;
   if (!prefs.getBool("init", false)) {
     prefs.putBool("init", true);
     newEgg();
@@ -114,6 +122,7 @@ void Pet::begin() {
     load();
   }
   checkTunes(false);   // an older save earns what it already qualifies for, quietly
+  checkMasterDexMilestones(false);
   lastTick = millis();
 }
 
@@ -146,6 +155,10 @@ void Pet::newEgg() {
   mistakeCooldown = 0;
   sleeping = false;
   frozen = false;
+  awayBiome = -1;
+  retreatCount = 0;
+  drainAccumFood = drainAccumEne = drainAccumJoy = restlessJoyAccum = 0;
+  wildDex = 0;
   save();
 }
 
@@ -172,6 +185,24 @@ void Pet::syncClock(uint32_t nowEpoch) {
     return;
   }
   if (mins > 14UL * 24 * 60) mins = 14UL * 24 * 60;  // cap: 2 weeks
+
+  // If offline crossed overnight night hours while away, automatically return
+  // the creature home so overnight auto-sleep never causes hostile wipes.
+  if (isAway()) {
+    bool crossedNight = (mins >= 24UL * 60);
+    for (uint32_t m = 0; !crossedNight && m < mins; m += 30) {
+      uint32_t ep = seen + m * 60;
+      int h = (int)((ep / 3600) % 24);
+      if (NIGHT_START < NIGHT_END ? (h >= NIGHT_START && h < NIGHT_END)
+                                  : (h >= NIGHT_START || h < NIGHT_END))
+        crossedNight = true;
+    }
+    if (crossedNight) {
+      awayBiome = -1;
+      drainAccumFood = drainAccumEne = drainAccumJoy = restlessJoyAccum = 0;
+      wildDex = 0;
+    }
+  }
 
   for (uint32_t i = 0; i < mins; i++) {
     ageMinutes++;
@@ -241,14 +272,39 @@ void Pet::tick() {
   // zero, with no mistakes or runaways). awake: food -2/min, hyg/joy -1/min.
   // Weight is still burned and rest counts toward DEF (see defTick).
   if (sleeping) {
-    energy = clamp100(energy + 6);
-    if (weight > 0 && ageMinutes % 3 == 0) weight--;
-    if (ageMinutes % (2 * DRAIN_EVERY) == 0) {  // ~4x slower than awake
-      fullness = dropTo(fullness, 1, 30);
-      joy = dropTo(joy, 1, 35);
+    uint8_t aff = currentAffinity();
+    if (!isAway() || aff == AFF_NATIVE) {
+      energy = clamp100(energy + 6);
+      if (weight > 0 && ageMinutes % 3 == 0) weight--;
+      if (ageMinutes % (2 * DRAIN_EVERY) == 0) {  // ~4x slower than awake
+        fullness = dropTo(fullness, 1, 30);
+        joy = dropTo(joy, 1, 35);
+      }
+      if (ageMinutes % (3 * DRAIN_EVERY) == 0) hygiene = dropTo(hygiene, 1, 45);
+      defTick(true);  // resting is also wellbeing: it counts toward DEF
+    } else if (aff == AFF_NEUTRAL) {
+      // Neutral daytime sleep: +4 ENE/min capped at 80, no passive DEF gain.
+      if (energy < 80) energy = (energy + 4 > 80) ? 80 : (uint8_t)(energy + 4);
+      if (weight > 0 && ageMinutes % 3 == 0) weight--;
+      if (ageMinutes % (2 * DRAIN_EVERY) == 0) {
+        fullness = dropTo(fullness, 1, 30);
+        joy = dropTo(joy, 1, 35);
+      }
+      if (ageMinutes % (3 * DRAIN_EVERY) == 0) hygiene = dropTo(hygiene, 1, 45);
+      checkAwayRetreat();
+    } else {
+      // Hostile daytime "Restless Sleep": +3 ENE/min capped at 60, -0.5 JOY/min
+      // (no floor so you cannot camp indefinitely), no passive DEF gain.
+      if (energy < 60) energy = (energy + 3 > 60) ? 60 : (uint8_t)(energy + 3);
+      if (weight > 0 && ageMinutes % 3 == 0) weight--;
+      if (ageMinutes % (2 * DRAIN_EVERY) == 0) fullness = dropTo(fullness, 1, 30);
+      if (ageMinutes % (3 * DRAIN_EVERY) == 0) hygiene = dropTo(hygiene, 1, 45);
+      if (++restlessJoyAccum >= 2) {
+        restlessJoyAccum = 0;
+        if (joy > 0) joy--;
+      }
+      checkAwayRetreat();
     }
-    if (ageMinutes % (3 * DRAIN_EVERY) == 0) hygiene = dropTo(hygiene, 1, 45);
-    defTick(true);  // resting is also wellbeing: it counts toward DEF
     checkMedals();  // can still cross a level by age while asleep
     if (++ticksSinceSave >= 5) pendingSave = true;
     return;
@@ -258,10 +314,31 @@ void Pet::tick() {
 
   // the needs drain once every DRAIN_EVERY ticks; weight, DEF and the checks
   // below keep their own per-tick pace
+  uint8_t aff = currentAffinity();
   bool drainNow = (++drainPhase % DRAIN_EVERY) == 0;
   if (drainNow) {
-    fullness = clamp100(fullness - 2);
-    energy = clamp100(energy - 1);
+    if (!isAway() || aff == AFF_NATIVE) {
+      fullness = clamp100(fullness - 2);
+      energy = clamp100(energy - 1);
+    } else if (aff == AFF_NEUTRAL) {
+      // Neutral away: 1.25x FOOD (2.5/step = 10/4), 1.5x ENE (1.5/step = 6/4)
+      drainAccumFood += 10;
+      uint8_t df = drainAccumFood / 4; drainAccumFood %= 4;
+      fullness = clamp100(fullness - df);
+      drainAccumEne += 6;
+      uint8_t de = drainAccumEne / 4; drainAccumEne %= 4;
+      energy = clamp100(energy - de);
+    } else {
+      // Hostile away: 1.5x FOOD (3.0 = 12/4), 2.0x ENE (2.0 = 8/4)
+      // Graveyard Spooked: 1.0x FOOD (2.0 = 8/4), 1.25x ENE (1.25 = 5/4)
+      bool spooked = (activeBiome() == BIOME_GRAVEYARD);
+      drainAccumFood += spooked ? 8 : 12;
+      uint8_t df = drainAccumFood / 4; drainAccumFood %= 4;
+      fullness = clamp100(fullness - df);
+      drainAccumEne += spooked ? 5 : 8;
+      uint8_t de = drainAccumEne / 4; drainAccumEne %= 4;
+      energy = clamp100(energy - de);
+    }
     if (fullness > 40 && poops < 3 && random(100) < 15) poops++;
 
     hygiene = clamp100(hygiene - 1 - 4 * poops);
@@ -270,25 +347,36 @@ void Pet::tick() {
   }
   if (weight > 0 && ageMinutes % 3 == 0) weight--;
 
-  defTick(false);  // calm forges defence
+  if (!isAway() || aff == AFF_NATIVE) defTick(false);  // no passive DEF away in Neutral/Hostile
   if (musicOn) listenTick();   // awake only: the sleeping branch returned above
 
   if (drainNow) {
     int dJoy = -1;
+    if (isAway() && aff == AFF_HOSTILE) {
+      // Hostile away: 2.0x JOY (8/4); Graveyard Spooked: 2.5x JOY (10/4)
+      bool spooked = (activeBiome() == BIOME_GRAVEYARD);
+      drainAccumJoy += spooked ? 10 : 8;
+      uint8_t dj = drainAccumJoy / 4; drainAccumJoy %= 4;
+      dJoy = -(int)dj;
+    }
     if (fullness < 30) dJoy -= 2;
     if (hygiene < 30) dJoy -= 2;
     joy = clamp100(joy + dJoy);
   }
 
-  // Mistake: leaving a stat in the gutter counts as a care
-  // error (with a cooldown so the same mistake is not counted every minute)
+  // Retreat check: any stat <= 10 while away in Neutral or Hostile biome
+  // applies a care slip-up, retreats Home, and adds a strike (up to 3).
   if (mistakeCooldown > 0) mistakeCooldown--;
-  if (lowestStat() <= 10 && mistakeCooldown == 0) {
-    careMistakes++;
-    mistakeCooldown = 60;
-    if (bond > 1) bond--;  // the mistake cools the bond, but without wrecking it:
-                           // at -3 every 30 min far more was lost than could be
-                           // gained in a whole day and the bond got stuck
+  if (!checkAwayRetreat()) {
+    // Mistake: leaving a stat in the gutter counts as a care
+    // error (with a cooldown so the same mistake is not counted every minute)
+    if (lowestStat() <= 10 && mistakeCooldown == 0) {
+      careMistakes++;
+      mistakeCooldown = 60;
+      if (bond > 1) bond--;  // the mistake cools the bond, but without wrecking it:
+                             // at -3 every 30 min far more was lost than could be
+                             // gained in a whole day and the bond got stuck
+    }
   }
 
   checkMedals();  // the user triggers evolution (canEvolveNow + tap), not the tick
@@ -331,10 +419,13 @@ void Pet::reviveFrom(const PartyMon &m) {
   ageMinutes = (uint32_t)(m.level ? m.level - 1 : 0) * MINUTES_PER_LEVEL;
   lastLearnLevel = level();     // do not replay every gate it already passed
   learnQCount = 0;
-  medals = m.medals;
+  medals = m.medals & ~MON_FLAG_WILD_UNTRAINED;
   careMistakes = 0;
   mistakeCooldown = 0;
   sleeping = false;
+  awayBiome = -1;
+  retreatCount = 0;
+  drainAccumFood = drainAccumEne = drainAccumJoy = restlessJoyAccum = 0;
   bond = 0;
   bondToday = 0;
   berryKnown = false;
@@ -363,7 +454,7 @@ void Pet::snapshotForParty() {
   endedMon = PartyMon();
   endedMon.dex = speciesId;
   endedMon.level = level();
-  endedMon.medals = medals;
+  endedMon.medals = medals & ~MON_FLAG_WILD_UNTRAINED;
   endedMon.ivAtk = ivAtk;
   endedMon.ivDef = ivDef;
   endedMon.ivSpe = ivSpe;
@@ -576,6 +667,15 @@ void Pet::registerSpecies(int16_t dex) {
   if (dex < 1 || dex > DEX_COUNT) return;
   dexReg[(dex - 1) >> 3] |= (1 << ((dex - 1) & 7));
   if (shiny) dexShinyReg[(dex - 1) >> 3] |= (1 << ((dex - 1) & 7));
+  checkMasterDexMilestones(true);
+}
+
+void Pet::registerWildSpecies(int16_t dex, bool isShiny) {
+  if (dex < 1 || dex > DEX_COUNT) return;
+  dexReg[(dex - 1) >> 3] |= (1 << ((dex - 1) & 7));
+  if (isShiny) dexShinyReg[(dex - 1) >> 3] |= (1 << ((dex - 1) & 7));
+  checkMasterDexMilestones(true);
+  checkTunes(true);
 }
 
 // streak and bond improve the egg roll (0..~14)
@@ -604,6 +704,14 @@ void Pet::registerCare() {
   if (ms > lastMilestone) {
     lastMilestone = ms;
     milestoneUntil = millis() + 4500;
+  }
+  // Poke Ball economy: +2 Poke Balls on daily first care, +2 Ultra Balls on
+  // 7-day streak milestones, and one-time +1 Master Ball on 30-day streak.
+  addBalls(BALL_POKE, 2);
+  if (streak > 0 && (streak % 7) == 0) addBalls(BALL_ULTRA, 2);
+  if (streak >= 30 && !(masterFlags & (1u << 7))) {
+    masterFlags |= (1u << 7);
+    addBalls(BALL_MASTER, 1);
   }
   checkMedals();
   save();
@@ -977,6 +1085,7 @@ void Pet::startFarewell() {
   ceremony = CER_FAREWELL;
   ceremonyUntil = millis() + CEREMONY_MS;
   heartUntil = ceremonyUntil;  // hearts throughout the farewell
+  if (!retirePending) addBalls(BALL_ULTRA, 2);  // proper farewell only
   sfxPlay(SFX_BYE);
   save();
 }
@@ -1014,6 +1123,9 @@ void Pet::hatch() {
   medals = 0;
   newMedal = 0;
   nick[0] = 0;
+  awayBiome = -1;
+  retreatCount = 0;
+  drainAccumFood = drainAccumEne = drainAccumJoy = restlessJoyAccum = 0;
   registerSpecies(speciesId);  // raised = registered in the pokedex
   // Start empty: checkLearnGates() fills the level-1 moves. Seeding from TMs
   // instead would hand a newborn FIRE BLAST, which no level 1 creature knows.
@@ -1064,6 +1176,7 @@ void Pet::evolve() {
     }
   }
   speciesId = next;
+  if (awayBiome == (int8_t)homeBiome()) awayBiome = -1;
   registerSpecies(speciesId);
   checkLearnGates();   // the new form may gate a move at this very level
   sfxPlay(SFX_EVOLVE);
@@ -1112,7 +1225,8 @@ uint8_t Pet::playResult(uint8_t score) {
   // from getting past you.
   uint8_t before = trDef;
   uint16_t g16 = (uint16_t)score * 3 / 5;   // 5 points = 3 training points
-  uint8_t gain = g16 > 18 ? 18 : (uint8_t)g16;   // the same per-session ceiling as the bag
+  uint8_t rawGain = g16 > 18 ? 18 : (uint8_t)g16;   // the same per-session ceiling as the bag
+  uint8_t gain = rawGain;
   uint16_t v = (uint16_t)trDef + gain;
   trDef = v > trMaxDef() ? trMaxDef() : (uint8_t)v;
   gain = trDef - before;
@@ -1129,6 +1243,7 @@ uint8_t Pet::playResult(uint8_t score) {
   // ceiling.
   addBond((uint8_t)(2 + gain / 6));
   registerCare();
+  if (rawGain >= 18) awardTrainingCapBall();
   save();
   return gain;
 }
@@ -1158,8 +1273,9 @@ uint8_t Pet::rewardTraining(uint8_t amount, uint8_t &which) {
 
 uint8_t Pet::trainSpeed(uint16_t hits) {
   if (ceremony != CER_NONE || isEgg()) return 0;
-  uint8_t gain = hits / 2;          // ~2 reactions = 1 point
-  if (gain > 18) gain = 18;         // same per-session ceiling as the bag
+  uint16_t g16 = hits / 2;          // ~2 reactions = 1 point
+  uint8_t rawGain = g16 > 18 ? 18 : (uint8_t)g16;  // same per-session ceiling as the bag
+  uint8_t gain = rawGain;
   uint8_t before = trSpe;
   uint8_t v = trSpe + gain;
   trSpe = v > trMaxSpe() ? trMaxSpe() : v;   // the IV sets the ceiling
@@ -1176,14 +1292,16 @@ uint8_t Pet::trainSpeed(uint16_t hits) {
   // ceiling.
   addBond((uint8_t)(2 + gain / 6));
   registerCare();
+  if (rawGain >= 18) awardTrainingCapBall();
   save();
   return gain;
 }
 
 uint8_t Pet::trainStrength(uint16_t hits) {
   if (ceremony != CER_NONE || isEgg()) return 0;
-  uint8_t gain = hits / 3;          // 3 points = 1 training point
-  if (gain > 18) gain = 18;         // per-session cap: ATK is forged slowly
+  uint16_t g16 = hits / 3;          // 3 points = 1 training point
+  uint8_t rawGain = g16 > 18 ? 18 : (uint8_t)g16;  // per-session cap: ATK is forged slowly
+  uint8_t gain = rawGain;
   uint8_t before = trAtk;
   uint8_t v = trAtk + gain;
   trAtk = v > trMaxAtk() ? trMaxAtk() : v;  // the IV sets the ceiling
@@ -1201,6 +1319,7 @@ uint8_t Pet::trainStrength(uint16_t hits) {
   // ceiling.
   addBond((uint8_t)(2 + gain / 6));
   registerCare();
+  if (rawGain >= 18) awardTrainingCapBall();
   save();
   return gain;
 }
@@ -1244,6 +1363,13 @@ void Pet::applyAutoSleep() {
   if (isEgg() || ceremony != CER_NONE) return;
   bool night = isNightHour();
   if (screenIsOff && night && !sleeping && sleepAuto != SLEEP_PLAYER) {
+    // Overnight auto-sleep returns the pet Home first so overnight sleep never
+    // causes accidental hostile wipes.
+    if (isAway()) {
+      awayBiome = -1;
+      drainAccumFood = drainAccumEne = drainAccumJoy = restlessJoyAccum = 0;
+      wildDex = 0;
+    }
     sleeping = true;
     sleepAuto = SLEEP_AUTO;
     pendingSave = true;
@@ -1374,6 +1500,20 @@ void Pet::save() {
   prefs.putUShort("shi", strHi);
   prefs.putUShort("qhi", spdHi);
   prefs.putString("nick", nick);
+  prefs.putUShort("wreg", wildRegions);
+  prefs.putUInt("wspn", nextSpawnEpoch);
+  prefs.putUInt("wend", spawnEndEpoch);
+  prefs.putShort("wdex", wildDex);
+  prefs.putUChar("wlvl", wildLevel);
+  prefs.putBool("wshy", wildShiny);
+  prefs.putChar("abio", awayBiome);
+  prefs.putUChar("rtrt", retreatCount);
+  prefs.putBytes("balls", balls, sizeof(balls));
+  prefs.putUInt("gbday", gymBallDay);
+  prefs.putUChar("gbcnt", gymBallCount);
+  prefs.putUInt("tbday", trBallDay);
+  prefs.putUInt("hcday", hcBallDay);
+  prefs.putUInt("mflg", masterFlags);
 }
 
 void Pet::load() {
@@ -1467,6 +1607,27 @@ void Pet::load() {
   if (avatar >= AVATAR_COUNT) avatar = 0;   // a save from when there were four
   badges = prefs.getUShort("badg", 0);
   badgesHard = prefs.getUShort("badh", 0);
+  wildRegions = prefs.getUShort("wreg", WILD_REGION_ALL_MASK) & WILD_REGION_ALL_MASK;
+  nextSpawnEpoch = prefs.getUInt("wspn", 0);
+  spawnEndEpoch = prefs.getUInt("wend", 0);
+  wildDex = prefs.getShort("wdex", 0);
+  if (wildDex < 0 || wildDex > DEX_COUNT) wildDex = 0;
+  wildLevel = prefs.getUChar("wlvl", 1);
+  if (wildLevel < 1) wildLevel = 1;
+  if (wildLevel > 75) wildLevel = 75;
+  wildShiny = prefs.getBool("wshy", false);
+  awayBiome = prefs.getChar("abio", -1);
+  if (awayBiome < -1 || awayBiome >= BIOME_COUNT) awayBiome = -1;
+  retreatCount = prefs.getUChar("rtrt", 0);
+  if (retreatCount > MAX_RETREATS) retreatCount = MAX_RETREATS;
+  if (prefs.isKey("balls")) loadBlob(prefs, "balls", balls, sizeof(balls));
+  for (uint8_t i = 0; i < BALL_COUNT; i++)
+    if (balls[i] > BALL_CAP[i]) balls[i] = BALL_CAP[i];
+  gymBallDay = prefs.getUInt("gbday", 0);
+  gymBallCount = prefs.getUChar("gbcnt", 0);
+  trBallDay = prefs.getUInt("tbday", 0);
+  hcBallDay = prefs.getUInt("hcday", 0);
+  masterFlags = prefs.getUInt("mflg", 0);
   if (!isEgg() && moveCount() == 0 && lastLearnLevel == 0) {
     // save from before moves existed: hand it the set it should already have
     // rather than a queue of every gate it ever passed
@@ -1477,4 +1638,495 @@ void Pet::load() {
   checkLearnGates();
   // seeding: the current pet counts as raised (old saves)
   if (speciesId >= 1) registerSpecies(speciesId);
+}
+
+// ---------------------------------------------------------------------------
+// Interactive Biome Encounters, Explore Field Trips & Poke Ball Economy
+// ---------------------------------------------------------------------------
+
+static bool typeIsNativeToBiome(uint8_t biome, uint8_t t) {
+  if (t >= TYPE_COUNT) return false;
+  switch (biome) {
+    case BIOME_MEADOW:
+      return t == T_NORMAL || t == T_ELECTRIC || t == T_FIGHTING ||
+             t == T_POISON || t == T_PSYCHIC || t == T_FAIRY || t == T_FLYING;
+    case BIOME_BEACH:
+      return t == T_WATER || t == T_DRAGON;
+    case BIOME_FOREST:
+      return t == T_GRASS || t == T_BUG || t == T_DARK;
+    case BIOME_VOLCANO:
+      return t == T_FIRE;
+    case BIOME_MOUNTAIN:
+      return t == T_ROCK || t == T_GROUND || t == T_STEEL;
+    case BIOME_SNOW:
+      return t == T_ICE;
+    case BIOME_GRAVEYARD:
+      return t == T_GHOST || t == T_DARK || t == T_PSYCHIC;
+    default: return false;
+  }
+}
+
+static bool typeIsHostileToBiome(uint8_t biome, uint8_t t) {
+  if (t >= TYPE_COUNT) return false;
+  switch (biome) {
+    case BIOME_MEADOW:    return false;
+    case BIOME_BEACH:     return t == T_FIRE || t == T_GROUND || t == T_ROCK;
+    case BIOME_FOREST:    return false;
+    case BIOME_VOLCANO:   return t == T_ICE || t == T_WATER || t == T_GRASS || t == T_BUG;
+    case BIOME_MOUNTAIN:  return t == T_ELECTRIC || t == T_GRASS || t == T_BUG;
+    case BIOME_SNOW:      return t == T_FIRE || t == T_GRASS || t == T_BUG ||
+                                 t == T_DRAGON || t == T_GROUND;
+    case BIOME_GRAVEYARD: return !typeIsNativeToBiome(BIOME_GRAVEYARD, t);
+    default: return false;
+  }
+}
+
+uint8_t biomeAffinity(int16_t dex, uint8_t biome) {
+  if (dex < 1 || dex > DEX_COUNT || biome >= BIOME_COUNT) return AFF_NEUTRAL;
+  const DexEntry &e = DEX_TBL[dex];
+  if (typeIsNativeToBiome(biome, e.type1) || typeIsNativeToBiome(biome, e.type2))
+    return AFF_NATIVE;
+  if (typeIsHostileToBiome(biome, e.type1) || typeIsHostileToBiome(biome, e.type2))
+    return AFF_HOSTILE;
+  return AFF_NEUTRAL;
+}
+
+float calcWildCatchProb(int16_t dex, uint16_t curHp, uint16_t maxHp,
+                        uint8_t ailment, uint8_t ballType) {
+  if (ballType == BALL_MASTER) return 1.0f;
+  float base = (dex >= 1 && dex <= DEX_COUNT && DEX_TBL[dex].rarity == R_RARO)
+                   ? 0.18f : 0.50f;
+  float hpFrac = 1.0f;
+  if (maxHp > 0) {
+    hpFrac = (float)(curHp > maxHp ? maxHp : curHp) / (float)maxHp;
+    if (hpFrac < 0.0f) hpFrac = 0.0f;
+  }
+  float hpFactor = 1.0f + 2.0f * (1.0f - hpFrac);
+  float statusFactor = 1.0f;
+  if (ailment == AIL_SLEEP || ailment == AIL_FREEZE) statusFactor = 2.0f;
+  else if (ailment == AIL_PARA || ailment == AIL_BURN || ailment == AIL_POISON)
+    statusFactor = 1.5f;
+  float ballFactor = 1.0f;
+  if (ballType == BALL_GREAT) ballFactor = 1.5f;
+  else if (ballType == BALL_ULTRA) ballFactor = 2.0f;
+  float p = base * hpFactor * statusFactor * ballFactor;
+  if (p < 0.05f) p = 0.05f;
+  if (p > 0.95f) p = 0.95f;
+  return p;
+}
+
+uint16_t Pet::effectiveWildRegions() const {
+  return (uint16_t)(wildRegions & gRegionArt & WILD_REGION_ALL_MASK);
+}
+
+bool Pet::toggleWildRegion(uint8_t r) {
+  if (r >= REGION_ALL || !regionAvailable(r)) return false;
+  uint16_t bit = (uint16_t)(1u << r);
+  if (wildRegions & bit) {
+    // Prevent disabling the last installed+enabled region.
+    uint16_t eff = effectiveWildRegions();
+    if ((eff & ~bit) == 0) return false;
+    wildRegions &= ~bit;
+  } else {
+    wildRegions |= bit;
+  }
+  save();
+  return true;
+}
+
+bool Pet::isWildEligible(int16_t dex, uint8_t biome) const {
+  if (dex < 1 || dex > DEX_COUNT || biome >= BIOME_COUNT) return false;
+  const DexEntry &e = DEX_TBL[dex];
+  if (e.rarity != R_COMUN && e.rarity != R_RARO) return false;
+  if (e.biome != biome) return false;
+  if (!speciesHasArt(dex)) return false;
+  uint8_t rg = regionOfDex(dex);
+  if (rg >= REGION_ALL) return false;
+  if ((effectiveWildRegions() & (uint16_t)(1u << rg)) == 0) return false;
+  return true;
+}
+
+int16_t Pet::rollWildSpecies(uint8_t biome) const {
+  if (biome >= BIOME_COUNT) return 0;
+  int16_t com[CAND_MAX], rar[CAND_MAX];
+  int nC = 0, nR = 0;
+  for (int16_t d = 1; d <= DEX_COUNT; d++) {
+    if (!isWildEligible(d, biome)) continue;
+    if (DEX_TBL[d].rarity == R_COMUN) {
+      if (nC < CAND_MAX) com[nC++] = d;
+    } else if (DEX_TBL[d].rarity == R_RARO) {
+      if (nR < CAND_MAX) rar[nR++] = d;
+    }
+  }
+  if (!nC && !nR) return 0;
+  if (nC && nR) {
+    return (random(100) < 75) ? com[random(nC)] : rar[random(nR)];
+  }
+  return nC ? com[random(nC)] : rar[random(nR)];
+}
+
+uint32_t Pet::rollSpawnWaitSec() {
+  uint32_t offsetMin = 30u + (uint32_t)random(31) + (uint32_t)random(31);
+  return offsetMin * 60u;
+}
+
+bool Pet::wildSuppressed() const {
+  return isEgg() || sleeping || ceremony != CER_NONE || starterPick ||
+         wantEvolveButton() || wantFarewellButton() || canRunawayNow();
+}
+
+bool Pet::wildActive(uint32_t nowEpoch) const {
+  if (wildDex < 1 || wildDex > DEX_COUNT) return false;
+  if (wildSuppressed()) return false;
+  if (nowEpoch == 0) return spawnEndEpoch == 0;  // debug spawn without RTC
+  return nowEpoch >= nextSpawnEpoch && nowEpoch < spawnEndEpoch;
+}
+
+void Pet::scheduleNextWild(uint32_t fromEpoch) {
+  wildDex = 0;
+  wildLevel = 1;
+  wildShiny = false;
+  if (fromEpoch == 0) {
+    nextSpawnEpoch = 0;
+    spawnEndEpoch = 0;
+    return;
+  }
+  nextSpawnEpoch = fromEpoch + rollSpawnWaitSec();
+  spawnEndEpoch = nextSpawnEpoch + WILD_WINDOW_SEC;
+}
+
+bool Pet::updateWildSpawn(uint32_t nowEpoch) {
+  if (nowEpoch == 0) return false;
+  // First-time schedule or clock moved far backward (>2h before scheduled start)
+  // or far forward (>14 days past end): schedule fresh from now.
+  if (nextSpawnEpoch == 0 || spawnEndEpoch < nextSpawnEpoch ||
+      nowEpoch + 7200UL < nextSpawnEpoch ||
+      (nowEpoch > spawnEndEpoch && nowEpoch - spawnEndEpoch > 14UL * 86400UL)) {
+    scheduleNextWild(nowEpoch);
+    pendingSave = true;
+    return false;
+  }
+  // Silent expiry on RTC clock (works identically with screen on or off).
+  if (nowEpoch >= spawnEndEpoch) {
+    uint32_t base = spawnEndEpoch;
+    wildDex = 0;
+    wildLevel = 1;
+    wildShiny = false;
+    // Roll subsequent triangular waits from the despawn time until we land on
+    // a future or currently-open window.
+    for (int guard = 0; guard < 512; guard++) {
+      uint32_t nxt = base + rollSpawnWaitSec();
+      uint32_t end = nxt + WILD_WINDOW_SEC;
+      if (nowEpoch < end) {
+        nextSpawnEpoch = nxt;
+        spawnEndEpoch = end;
+        break;
+      }
+      base = end;
+      if (guard == 511) {
+        nextSpawnEpoch = nowEpoch + rollSpawnWaitSec();
+        spawnEndEpoch = nextSpawnEpoch + WILD_WINDOW_SEC;
+      }
+    }
+    pendingSave = true;
+  }
+  if (nowEpoch >= nextSpawnEpoch && nowEpoch < spawnEndEpoch) {
+    if (wildDex == 0 && !wildSuppressed()) {
+      int16_t sp = rollWildSpecies(activeBiome());
+      if (sp >= 1) {
+        wildDex = sp;
+        int lvl = (int)level() + (int)random(7) - 4;
+        if (lvl < 1) lvl = 1;
+        if (lvl > 75) lvl = 75;
+        wildLevel = (uint8_t)lvl;
+        wildShiny = (random(WILD_SHINY_DENOM) == 0);
+        pendingSave = true;
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+void Pet::onScreenWake(uint32_t nowEpoch) {
+  if (nowEpoch == 0) return;
+  updateWildSpawn(nowEpoch);
+  if (wildActive(nowEpoch) && spawnEndEpoch > nowEpoch &&
+      (spawnEndEpoch - nowEpoch) < WILD_GRACE_SEC) {
+    spawnEndEpoch = nowEpoch + WILD_GRACE_SEC;
+    save();
+  }
+}
+
+void Pet::clearWildSpawn(uint32_t nowEpoch) {
+  scheduleNextWild(nowEpoch);
+  save();
+}
+
+bool Pet::forceWildSpawn(int16_t dex, int8_t shinyOverride, uint32_t nowEpoch) {
+  if (isEgg() || ceremony != CER_NONE) return false;
+  if (dex <= 0) dex = rollWildSpecies(activeBiome());
+  if (dex < 1 || dex > DEX_COUNT) return false;
+  wildDex = dex;
+  int lvl = (int)level() + (int)random(7) - 4;
+  if (lvl < 1) lvl = 1;
+  if (lvl > 75) lvl = 75;
+  wildLevel = (uint8_t)lvl;
+  wildShiny = (shinyOverride >= 0) ? (shinyOverride != 0)
+                                   : (random(WILD_SHINY_DENOM) == 0);
+  if (nowEpoch > 0) {
+    nextSpawnEpoch = nowEpoch;
+    spawnEndEpoch = nowEpoch + WILD_WINDOW_SEC;
+  } else {
+    nextSpawnEpoch = 0;
+    spawnEndEpoch = 0;
+  }
+  save();
+  return true;
+}
+
+bool Pet::travelToBiome(uint8_t biome, uint32_t nowEpoch) {
+  if (isEgg() || sleeping || ceremony != CER_NONE || biome >= BIOME_COUNT) return false;
+  if (biome == homeBiome()) return returnHome(nowEpoch);
+  if (biome == activeBiome()) return false;
+  if (travelLocked()) return false;
+  if (energy < 10) return false;
+  energy -= 10;
+  // Traveling away while a wild spawn is active despawns it and rolls the next
+  // 30-90 min wait; otherwise leave nextSpawnEpoch completely untouched.
+  if (wildDex >= 1 && (nowEpoch == 0 || (nowEpoch >= nextSpawnEpoch && nowEpoch < spawnEndEpoch))) {
+    scheduleNextWild(nowEpoch);
+  }
+  awayBiome = (int8_t)biome;
+  drainAccumFood = drainAccumEne = drainAccumJoy = restlessJoyAccum = 0;
+  save();
+  return true;
+}
+
+bool Pet::returnHome(uint32_t nowEpoch) {
+  if (!isAway()) return false;
+  if (wildDex >= 1 && (nowEpoch == 0 || (nowEpoch >= nextSpawnEpoch && nowEpoch < spawnEndEpoch))) {
+    scheduleNextWild(nowEpoch);
+  }
+  awayBiome = -1;
+  drainAccumFood = drainAccumEne = drainAccumJoy = restlessJoyAccum = 0;
+  save();
+  return true;
+}
+
+bool Pet::checkAwayRetreat() {
+  if (!isAway()) return false;
+  uint8_t aff = currentAffinity();
+  if (aff == AFF_NATIVE) return false;
+  if (lowestStat() > 10) return false;
+  // Normal care slip-up (+1 evolution delay, -1 bond), retreat Home, +1 strike.
+  careMistakes++;
+  mistakeCooldown = 60;
+  if (bond > 1) bond--;
+  if (retreatCount < MAX_RETREATS) retreatCount++;
+  awayBiome = -1;
+  drainAccumFood = drainAccumEne = drainAccumJoy = restlessJoyAccum = 0;
+  if (sleeping) {
+    sleeping = false;
+    sleepAuto = SLEEP_NONE;
+  }
+  if (wildDex >= 1) scheduleNextWild(lastSeenEpoch);
+  retreatToastUntil = millis() + 4500;
+  save();
+  return true;
+}
+
+PartyMon Pet::makeWildCaughtMon(int16_t dex, bool isShiny) {
+  PartyMon m;
+  if (dex < 1 || dex > DEX_COUNT) return m;
+  m.dex = dex;
+  m.level = 1;
+  m.medals = MON_FLAG_WILD_UNTRAINED;
+  // Fresh standard IVs (8..31, shiny floor 20, NO streak/bond bonus).
+  m.ivAtk = rollIV(0);
+  m.ivDef = rollIV(0);
+  m.ivSpe = rollIV(0);
+  m.ivHp = rollIV(0);
+  if (isShiny) {
+    if (m.ivAtk < 20) m.ivAtk = 20;
+    if (m.ivDef < 20) m.ivDef = 20;
+    if (m.ivSpe < 20) m.ivSpe = 20;
+    if (m.ivHp < 20) m.ivHp = 20;
+  }
+  m.trAtk = m.trDef = m.trSpe = 0;
+  m.shiny = isShiny ? 1 : 0;
+  m.nick[0] = 0;
+  // Scratch Pet (opened == false -> never touches NVS) to fill legal Lv.1 moves.
+  Pet tmp;
+  tmp.speciesId = dex;
+  tmp.ageMinutes = 0;
+  tmp.lastLearnLevel = 0;
+  tmp.checkLearnGates();
+  if (tmp.moveCount() == 0) tmp.relearnFromLevel();
+  for (int i = 0; i < MOVE_SLOTS; i++) m.moves[i] = tmp.moves[i];
+  registerWildSpecies(dex, isShiny);
+  save();
+  return m;
+}
+
+bool Pet::raiseFromBox(const PartyMon &m) {
+  if (!isEgg() || awaitingStarter()) return false;
+  if (!m.isWildUntrained()) return false;
+  if (m.dex < 1 || m.dex > DEX_COUNT || DEX_TBL[m.dex].rarity == R_EVO) return false;
+  ceremony = CER_NONE;
+  neglectTicks = 0;
+  weight = 0;
+  frozen = false;
+  speciesId = m.dex;
+  prevSpeciesId = -1;
+  eggTaps = 0;
+  starterPick = false;
+  shiny = m.shiny != 0;
+  ivAtk = m.ivAtk; ivDef = m.ivDef; ivSpe = m.ivSpe; ivHp = m.ivHp;
+  trAtk = 0; trDef = 0; trSpe = 0;
+  ageMinutes = 0;
+  careMistakes = 0;
+  mistakeCooldown = 0;
+  sleeping = false;
+  sleepAuto = SLEEP_NONE;
+  awayBiome = -1;
+  retreatCount = 0;
+  drainAccumFood = drainAccumEne = drainAccumJoy = restlessJoyAccum = 0;
+  goodTicks = 0;
+  berryKnown = false;
+  bond = 0;
+  bondToday = 0;
+  medals = 0;
+  newMedal = 0;
+  fullness = 80; joy = 80; energy = 80; hygiene = 100; poops = 0;
+  strncpy(nick, m.nick, sizeof(nick) - 1);
+  nick[sizeof(nick) - 1] = 0;
+  for (int i = 0; i < MOVE_SLOTS; i++) moves[i] = 0;
+  learnQCount = 0;
+  lastLearnLevel = 0;
+  checkLearnGates();
+  if (moveCount() == 0) relearnFromLevel();
+  registerWildSpecies(speciesId, shiny);
+  checkMedals();
+  sfxPlay(SFX_HATCH);
+  save();
+  return true;
+}
+
+uint8_t Pet::wildKoReward(int16_t foeDex, uint8_t &which, bool &gotBall) {
+  which = 0;
+  gotBall = false;
+  if (ceremony != CER_NONE || isEgg()) return 0;
+  uint8_t amt = 1 + (uint8_t)random(2);  // +1 or +2 training points
+  uint8_t gained = 0;
+  if (foeDex >= 1 && foeDex <= DEX_COUNT) {
+    const DexEntry &e = DEX_TBL[foeDex];
+    uint8_t sHp = e.bHp;
+    uint8_t sAtk = e.bAtk > e.bSpA ? e.bAtk : e.bSpA;
+    uint8_t sDef = e.bDef > e.bSpD ? e.bDef : e.bSpD;
+    uint8_t sSpe = e.bSpe;
+    if (sHp >= sAtk && sHp >= sDef && sHp >= sSpe) {
+      gained = rewardTraining(amt, which);
+    } else {
+      if (sAtk >= sDef && sAtk >= sSpe) which = 0;
+      else if (sDef >= sSpe) which = 1;
+      else which = 2;
+      uint8_t before, capped;
+      switch (which) {
+        case 0: before = trAtk; capped = trMaxAtk(); trAtk = (uint8_t)min<uint16_t>(before + amt, capped); gained = trAtk - before; break;
+        case 1: before = trDef; capped = trMaxDef(); trDef = (uint8_t)min<uint16_t>(before + amt, capped); gained = trDef - before; break;
+        default: before = trSpe; capped = trMaxSpe(); trSpe = (uint8_t)min<uint16_t>(before + amt, capped); gained = trSpe - before; break;
+      }
+    }
+  }
+  if (random(100) < 20) gotBall = (addBalls(BALL_POKE, 1) > 0);
+  save();
+  return gained;
+}
+
+uint8_t Pet::addBalls(uint8_t type, uint8_t qty, bool toast) {
+  if (type >= BALL_COUNT || !qty) return 0;
+  uint8_t before = balls[type];
+  uint16_t v = (uint16_t)before + qty;
+  balls[type] = v > BALL_CAP[type] ? BALL_CAP[type] : (uint8_t)v;
+  uint8_t added = balls[type] - before;
+  if (added > 0 && toast) {
+    ballToastType = type;
+    ballToastQty = added;
+    ballToastUntil = millis() + 3500;
+  }
+  return added;
+}
+
+bool Pet::useBall(uint8_t type) {
+  if (type >= BALL_COUNT || balls[type] == 0) return false;
+  balls[type]--;
+  save();
+  return true;
+}
+
+void Pet::setBalls(uint8_t poke, uint8_t great, uint8_t ultra, uint8_t master) {
+  balls[BALL_POKE] = poke > BALL_CAP[BALL_POKE] ? BALL_CAP[BALL_POKE] : poke;
+  balls[BALL_GREAT] = great > BALL_CAP[BALL_GREAT] ? BALL_CAP[BALL_GREAT] : great;
+  balls[BALL_ULTRA] = ultra > BALL_CAP[BALL_ULTRA] ? BALL_CAP[BALL_ULTRA] : ultra;
+  balls[BALL_MASTER] = master > BALL_CAP[BALL_MASTER] ? BALL_CAP[BALL_MASTER] : master;
+  save();
+}
+
+void Pet::awardGymWinBalls(uint8_t regionIdx, uint8_t trainerIdx, bool hard) {
+  uint32_t d = today() ? today() : 1;
+  if (gymBallDay != d) {
+    gymBallDay = d;
+    gymBallCount = 0;
+  }
+  if (!hard) {
+    // Easy Gym (0..7): +1 Poke Ball; Easy E4/Champ (8..12): +1 Great Ball (shared 2/day cap)
+    if (gymBallCount < 2) {
+      uint8_t bt = (trainerIdx <= 7) ? BALL_POKE : BALL_GREAT;
+      if (addBalls(bt, 1) > 0) gymBallCount++;
+    }
+  } else {
+    // Hard Gym (0..7): +1 Great Ball (counts toward shared 2/day Gym cap)
+    if (trainerIdx <= 7 && gymBallCount < 2) {
+      if (addBalls(BALL_GREAT, 1) > 0) gymBallCount++;
+    }
+    // Hard Champion (12): +1 Ultra Ball once/day + one-time Master Ball per region
+    if (trainerIdx == 12) {
+      if (hcBallDay != d) {
+        hcBallDay = d;
+        addBalls(BALL_ULTRA, 1);
+      }
+      if (regionIdx < REGION_ALL) {
+        uint32_t bit = 1u << regionIdx;
+        if (!(masterFlags & bit)) {
+          masterFlags |= bit;
+          addBalls(BALL_MASTER, 1);
+        }
+      }
+    }
+  }
+  save();
+}
+
+void Pet::awardTrainingCapBall() {
+  uint32_t d = today() ? today() : 1;
+  if (trBallDay != d) {
+    trBallDay = d;
+    addBalls(BALL_GREAT, 1);
+  }
+}
+
+void Pet::checkMasterDexMilestones(bool toast) {
+  if (!opened) return;
+  uint16_t cnt = registeredCount();
+  uint8_t tiers = (uint8_t)(cnt / 50);
+  if (tiers > 16) tiers = 16;
+  for (uint8_t k = 1; k <= tiers; k++) {
+    uint32_t bit = 1u << (7u + k);
+    if (!(masterFlags & bit)) {
+      masterFlags |= bit;
+      addBalls(BALL_MASTER, 1, toast);
+      pendingSave = true;
+    }
+  }
 }

@@ -60,6 +60,28 @@ enum : uint8_t { CER_NONE = 0, CER_FAREWELL, CER_RUNAWAY, CER_RELEASE };
 
 enum PetMood : uint8_t { MOOD_HAPPY, MOOD_SAD, MOOD_EATING, MOOD_SLEEPING };
 
+// Biomes (matching DexEntry::biome in dex.h) and 3-tier habitat affinity.
+enum : uint8_t {
+  BIOME_MEADOW = 0, BIOME_BEACH, BIOME_FOREST,
+  BIOME_VOLCANO, BIOME_MOUNTAIN, BIOME_SNOW, BIOME_GRAVEYARD,
+  BIOME_COUNT
+};
+enum : uint8_t { AFF_NATIVE = 0, AFF_NEUTRAL, AFF_HOSTILE };
+uint8_t biomeAffinity(int16_t dex, uint8_t biome);
+
+// Poke Ball inventory types, caps, and wild encounter timing constants.
+enum : uint8_t { BALL_POKE = 0, BALL_GREAT, BALL_ULTRA, BALL_MASTER, BALL_COUNT };
+static const uint8_t BALL_CAP[BALL_COUNT] = { 25, 15, 10, 3 };
+#define WILD_REGION_ALL_MASK ((uint16_t)((1u << REGION_ALL) - 1u))
+#define WILD_WINDOW_SEC 600UL
+#define WILD_GRACE_SEC 60UL
+#define WILD_SHINY_DENOM 64
+#define MAX_RETREATS 3
+
+// Catch probability for a wild encounter (0.05..0.95 for non-Master, 1.0 Master).
+float calcWildCatchProb(int16_t dex, uint16_t curHp, uint16_t maxHp,
+                        uint8_t ailment, uint8_t ballType);
+
 // the individual's medals (bitmask)
 enum : uint16_t {
   MED_LV10 = 1 << 0, MED_LV25 = 1 << 1, MED_LV50 = 1 << 2,
@@ -496,6 +518,78 @@ public:
   uint8_t listenMin = 0;      // listening minutes counted toward today's cap
   uint32_t listenDay = 0;     // the day listenMin belongs to
   uint8_t listenToday() const { return listenDay == today() ? listenMin : 0; }
+
+  // --- Interactive Biome Encounters, Explore Field Trips & Ball Economy ---
+  // Player-wide wild region filter (bits 0..REGION_ALL-1), persisted in NVS.
+  uint16_t wildRegions = WILD_REGION_ALL_MASK;
+  uint32_t nextSpawnEpoch = 0;
+  uint32_t spawnEndEpoch = 0;
+  int16_t wildDex = 0;
+  uint8_t wildLevel = 1;
+  bool wildShiny = false;
+
+  // Per-pet explore field trip state (reset on new egg / hatch / raise / revive).
+  int8_t awayBiome = -1;       // -1 = at Home biome; 0..6 = visiting biome
+  uint8_t retreatCount = 0;    // 0..MAX_RETREATS; at 3 refuses all away travel
+  uint32_t retreatToastUntil = 0;
+  bool showRetreatToast() const { return millis() < retreatToastUntil; }
+
+  // Player-wide Poke Ball inventory, daily caps, and one-time Master milestones.
+  uint8_t balls[BALL_COUNT] = { 5, 0, 0, 0 };
+  uint32_t gymBallDay = 0;
+  uint8_t gymBallCount = 0;
+  uint32_t trBallDay = 0;
+  uint32_t hcBallDay = 0;
+  uint32_t masterFlags = 0;    // bits 0..6: Hard Champ per region; bit 7: 30d streak; bits 8..23: 50..800 dex
+  uint8_t ballToastType = 0;
+  uint8_t ballToastQty = 0;
+  uint32_t ballToastUntil = 0;
+  bool showBallToast() const { return millis() < ballToastUntil && ballToastQty > 0; }
+
+  // Habitat & Explore helpers
+  uint8_t homeBiome() const {
+    return (speciesId >= 1 && speciesId <= DEX_COUNT) ? DEX_TBL[speciesId].biome : BIOME_MEADOW;
+  }
+  uint8_t activeBiome() const {
+    return (awayBiome >= 0 && awayBiome < BIOME_COUNT) ? (uint8_t)awayBiome : homeBiome();
+  }
+  bool isAway() const {
+    return !isEgg() && awayBiome >= 0 && awayBiome < BIOME_COUNT && (uint8_t)awayBiome != homeBiome();
+  }
+  uint8_t currentAffinity() const {
+    return (!isAway() || isEgg()) ? AFF_NATIVE : biomeAffinity(speciesId, (uint8_t)awayBiome);
+  }
+  bool travelLocked() const { return retreatCount >= MAX_RETREATS; }
+  uint8_t wildBattleEneCost() const { return (currentAffinity() == AFF_HOSTILE) ? 15 : 10; }
+  bool travelToBiome(uint8_t biome, uint32_t nowEpoch);
+  bool returnHome(uint32_t nowEpoch);
+
+  // Wild encounter pool & RTC spawn timer
+  uint16_t effectiveWildRegions() const;
+  bool toggleWildRegion(uint8_t r);
+  bool isWildEligible(int16_t dex, uint8_t biome) const;
+  int16_t rollWildSpecies(uint8_t biome) const;
+  static uint32_t rollSpawnWaitSec();
+  bool wildSuppressed() const;
+  bool wildActive(uint32_t nowEpoch) const;
+  bool updateWildSpawn(uint32_t nowEpoch);
+  void onScreenWake(uint32_t nowEpoch);
+  void clearWildSpawn(uint32_t nowEpoch);
+  bool forceWildSpawn(int16_t dex, int8_t shinyOverride, uint32_t nowEpoch);
+
+  // Catching, wild KO rewards, and Box-to-Active raising
+  PartyMon makeWildCaughtMon(int16_t dex, bool isShiny);
+  bool raiseFromBox(const PartyMon &m);
+  uint8_t wildKoReward(int16_t foeDex, uint8_t &which, bool &gotBall);
+  void registerWildSpecies(int16_t dex, bool isShiny);
+
+  // Poke Ball economy
+  uint8_t addBalls(uint8_t type, uint8_t qty, bool toast = true);
+  bool useBall(uint8_t type);
+  void setBalls(uint8_t poke, uint8_t great, uint8_t ultra, uint8_t master);
+  void awardGymWinBalls(uint8_t regionIdx, uint8_t trainerIdx, bool hard);
+  void awardTrainingCapBall();
+  void checkMasterDexMilestones(bool toast = true);
 private:
   PetPrefs prefs;
   // A Pet that was never begin()'d MUST NOT WRITE. Nothing enforced that, and
@@ -530,6 +624,10 @@ private:
   bool retirePending = false;   // an early retire is under way; newEgg() spends it
   uint8_t neglectTicks = 0;
   uint8_t drainPhase = 0;       // live tick counter gating the awake drain (not saved)
+  uint8_t drainAccumFood = 0;   // quarter-unit fractional drain accumulators (away)
+  uint8_t drainAccumEne = 0;
+  uint8_t drainAccumJoy = 0;
+  uint8_t restlessJoyAccum = 0; // half-unit accumulator for -0.5 JOY/min hostile sleep
   uint16_t goodTicks = 0;  // well-cared streak: forges DEF
   uint32_t ceremonyUntil = 0;
   uint8_t bondToday = 0;       // daily cap on bond gain
@@ -546,6 +644,8 @@ private:
   void defTick(bool resting);       // calm forges defence (see pet.cpp)
   void snapshotForParty();          // copy into endedMon before newEgg() wipes it
   void checkMedals();
+  void scheduleNextWild(uint32_t fromEpoch);
+  bool checkAwayRetreat();
   void tick();
   void applyAutoSleep();
   void hatch();

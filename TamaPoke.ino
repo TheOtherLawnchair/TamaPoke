@@ -136,16 +136,34 @@ bool menuOpen = false;
 // Four rows: PARTY and GYMS came out, since a swipe right and a swipe left now
 // reach them directly. Sized to the bezel -- the panel is 320 wide, so 160 from
 // the centre, and sqrt(233^2 - 160^2) = 169 means it can only span y 64..402.
-#define MENU_Y 95
+#define MENU_Y 75
 #define MENU_W 320
-#define MENU_H 276
+#define MENU_H 326
 #define MENU_ROW_H 44
 #define MENU_ROW_GAP 6
-// 5 slots, by name: row 0 is the battery status header, followed by 4 action
-// buttons. Centered vertically at MENU_Y 95 (95..371), well inside the round
-// bezel. Rows are 44 px, the same height as the gym ladder's.
-enum : uint8_t { MENU_BAT = 0, MENU_DEX, MENU_JUKE, MENU_SETTINGS, MENU_CLOSE, MENU_ROWS };
+// 6 slots, by name: row 0 is the battery status header, followed by 5 action
+// buttons (Explore, Pokedex, Jukebox, Settings, Close). Centered vertically at
+// MENU_Y 75 (75..401), well inside the round bezel.
+enum : uint8_t { MENU_BAT = 0, MENU_EXPLORE, MENU_DEX, MENU_JUKE, MENU_SETTINGS, MENU_CLOSE, MENU_ROWS };
 #define MENU_ROW_Y(i) (MENU_Y + 16 + (i) * (MENU_ROW_H + MENU_ROW_GAP))
+
+// Explore (Field Trip) screen: travel to any of the 7 biomes (-10 ENE) or
+// return home for free.
+bool exploreOpen = false;
+uint32_t exploreMsgUntil = 0;
+StrId exploreMsgId = S_LOW_ENE;
+
+// Wild encounter home-screen PMD sprite (PSRAM-safe: evicts passive biome
+// residents while loaded).
+static PmdMon gWildMon;
+static int16_t gWildLoadedDex = 0;
+static bool gWildLoadedShiny = false;
+static bool gWildSuppressResidents = false;
+
+// Box-full wild catch confirmation & swap state (never silently overwrites).
+bool wildBoxFull = false;
+bool wildBoxPick = false;
+PartyMon wildPendingCatch;
 
 // The jukebox, from the menu. Songs in JUKE_ORDER, JUKE_PER_PAGE to a page;
 // horizontal swipes page it (circularly), a vertical swipe or a tap below the
@@ -196,7 +214,7 @@ char partyBannerName[14] = "";
 bool clockOpen = false;       // pantalla de ajuste de hora (deslizar abajo)
 int clockH = 12, clockM = 0;  // hora en edicion
 // settings pages, swiped left/right
-enum { SET_TIME, SET_VOLUME, SET_BRIGHT, SET_LANG, SET_ABOUT, SET_PAGES };
+enum { SET_TIME, SET_VOLUME, SET_BRIGHT, SET_LANG, SET_WILD, SET_ABOUT, SET_PAGES };
 uint8_t gBright = 7;           // screen brightness 1..10, saved under "bri"
 uint8_t settingsPage = 0;
 
@@ -266,7 +284,7 @@ enum : uint8_t {
   SCR_STARTER = 0, SCR_REGION, SCR_GALLERY, SCR_DEXPICK, SCR_MOVEPICK, SCR_BOX,
   SCR_PARTY, SCR_KEYBOARD, SCR_CARD, SCR_PLAYER, SCR_CLOCK, SCR_GYM, SCR_GYMPICK,
   SCR_LAN, SCR_PICK, SCR_BATTLE, SCR_WIN, SCR_LEARN, SCR_TRAIN, SCR_MENU,
-  SCR_GAME, SCR_JUKEBOX, SCR_MAIN, SCR_COUNT
+  SCR_GAME, SCR_JUKEBOX, SCR_EXPLORE, SCR_MAIN, SCR_COUNT
 };
 extern const char *const SCREEN_NAME[SCR_COUNT];   // const is internal linkage in C++
 
@@ -289,6 +307,17 @@ void drawMusicNotes(uint32_t now);
 void renderJukebox();
 void jukeTap(int16_t x, int16_t y);
 void jukeSwipe(int dir);
+void renderExplore();
+void exploreTap(int16_t x, int16_t y);
+void startWildBattle();
+void drawMiniBall(int cx, int cy, int r, uint8_t type);
+void unloadBiomeResidents();
+void ensureWildMon();
+void drawWildEncounter(uint32_t now);
+void drawAwayIndicator(uint32_t now);
+void drawHostileCue(uint32_t now);
+const char *biomeName(uint8_t b);
+const char *ballName(uint8_t b);
 void drawConfirmPanel(const char *q, const char *sub1, const char *sub2,
                       uint16_t subCol, const char *o1, uint16_t c1, uint16_t t1,
                       const char *o2, uint16_t c2, uint16_t t2);
@@ -296,7 +325,7 @@ const char *const SCREEN_NAME[SCR_COUNT] = {
   "starter", "region", "gallery", "dexpick", "movepick", "box",
   "party", "keyboard", "card", "player", "clock", "gym", "gympick",
   "lan", "pick", "battle", "win", "learn", "train", "menu",
-  "minigame", "jukebox", "main"
+  "minigame", "jukebox", "explore", "main"
 };
 
 // Badge art for a region, or nullptr when that region has none yet.
@@ -535,8 +564,17 @@ uint32_t btlEnterUntil[2] = { 0, 0 };
 int8_t btlSwapWho = -1;        // 0 = your side, 1 = the foe's, -1 = nothing due
 #define BTL_FAINT_MS 700
 #define BTL_ENTER_MS 420
-// battle menu: 0 = FIGHT/POKEMON, 1 = the moves, 2 = the switch list
+// battle menu: 0 = FIGHT/POKEMON (or 2x2 with BALL in wild), 1 = moves, 2 = switch, 3 = run confirm, 4 = ball bag
 uint8_t btlMenu = 0;
+bool btlWild = false;
+bool btlWildCaught = false;
+bool btlWildGotBall = false;
+uint8_t btlBallAnim = 0;       // 0 none, 1 throwing, 2 wobbling, 3 caught burst
+uint8_t btlBallType = 0;
+uint8_t btlBallShakes = 0;
+uint8_t btlBallLastShake = 0;
+bool btlBallSuccess = false;
+uint32_t btlBallStartMs = 0;
 #define BTL_LUNGE_MS 260
 #define BTL_HIT_MS 420
 char btlMsg[6][40];
@@ -863,6 +901,15 @@ void loop() {
   handleSerial();
   ensureMon();
 
+  // Wild encounter RTC timer (silent 10-min active window & 30-90 min waits).
+  static uint32_t lastWildCheck = 0;
+  if (!battleOpen && now - lastWildCheck >= 1000) {
+    lastWildCheck = now;
+    uint32_t ep = rtcEpoch();
+    if (ep > 0) pet.updateWildSpawn(ep);
+  }
+  ensureWildMon();
+
   // A sprite pack can arrive long after the card was mounted: the web installer
   // streams it over PUT into the FIRMWARE THAT IS ALREADY RUNNING. gRegionArt was
   // computed once in sdBegin(), so without this the region a player just spent ten
@@ -899,7 +946,10 @@ void loop() {
     if (pwrShortPressed()) {
       screenOff = !screenOff;
       pet.setScreenOff(screenOff);   // asleep only if it is also night
-      if (!screenOff) lastInteract = now;
+      if (!screenOff) {
+        lastInteract = now;
+        pet.onScreenWake(rtcEpoch());
+      }
     }
   }
 
@@ -968,13 +1018,6 @@ void updateBrightness(uint32_t now) {
 }
 
 // ---------- serial console (SD provisioning + debugging) ----------
-
-// The values are what dex.h stores in `DexEntry::biome` (see TYPE_BIOME in
-// tools/gen_dex.py): append new ones, never reorder.
-enum Biome : uint8_t {
-  BIOME_MEADOW, BIOME_BEACH, BIOME_FOREST, BIOME_VOLCANO, BIOME_MOUNTAIN, BIOME_SNOW, BIOME_GRAVEYARD,
-  BIOME_COUNT
-};
 
 // Debug override set by the BIOME console command; -1 = follow the species.
 // Not saved, so a reboot clears it.
@@ -1147,6 +1190,59 @@ void handleSerial() {
   } else if (line == "SHINY") {  // toggles shiny on the current one (testing)
     pet.shiny = !pet.shiny;
     Serial.printf("shiny=%d\n", pet.shiny);
+    Serial.println("DONE");
+  } else if (line == "WILD" || line.startsWith("WILD ")) {
+    int dex = 0, sh = -1;
+    if (line.length() > 5) sscanf(line.c_str() + 5, "%d %d", &dex, &sh);
+    if (pet.forceWildSpawn((int16_t)dex, (int8_t)sh, rtcEpoch())) {
+      Serial.printf("wild=#%d %s Lv.%u%s biome=%u\n", pet.wildDex,
+                    DEX_TBL[pet.wildDex].name, (unsigned)pet.wildLevel,
+                    pet.wildShiny ? " *SHINY*" : "", (unsigned)pet.activeBiome());
+    } else {
+      Serial.println("wild=none");
+    }
+    Serial.println("DONE");
+  } else if (line == "WILDINFO") {
+    uint32_t ep = rtcEpoch();
+    bool act = pet.wildActive(ep);
+    uint32_t left = (act && ep > 0 && pet.spawnEndEpoch > ep) ? (pet.spawnEndEpoch - ep) : 0;
+    static const char *const AFF_N[3] = { "NATIVE", "NEUTRAL", "HOSTILE" };
+    Serial.printf("next=%u end=%u active=%d dex=%d(%s) lv=%u shiny=%d left=%us biome=%u(%s) away=%d aff=%s retreats=%u/3 wreg=0x%02X balls=%u/%u/%u/%u\n",
+                  (unsigned)pet.nextSpawnEpoch, (unsigned)pet.spawnEndEpoch,
+                  act ? 1 : 0, (int)pet.wildDex,
+                  (pet.wildDex >= 1 && pet.wildDex <= DEX_COUNT) ? DEX_TBL[pet.wildDex].name : "-",
+                  (unsigned)pet.wildLevel, pet.wildShiny ? 1 : 0, (unsigned)left,
+                  (unsigned)pet.activeBiome(), biomeName(pet.activeBiome()),
+                  pet.isAway() ? 1 : 0, AFF_N[pet.currentAffinity() % 3],
+                  (unsigned)pet.retreatCount, (unsigned)pet.effectiveWildRegions(),
+                  (unsigned)pet.balls[BALL_POKE], (unsigned)pet.balls[BALL_GREAT],
+                  (unsigned)pet.balls[BALL_ULTRA], (unsigned)pet.balls[BALL_MASTER]);
+    Serial.println("DONE");
+  } else if (line.startsWith("EXPLORE ")) {
+    int b = line.substring(8).toInt();
+    if (b >= 0 && b < BIOME_COUNT) {
+      bool ok = pet.travelToBiome((uint8_t)b, rtcEpoch());
+      Serial.printf("explore=%d ok=%d biome=%u ene=%u\n", b, ok ? 1 : 0,
+                    (unsigned)pet.activeBiome(), (unsigned)pet.energy);
+    } else {
+      Serial.println("usage: EXPLORE <0-6>");
+    }
+    Serial.println("DONE");
+  } else if (line == "HOME") {
+    bool ok = pet.returnHome(rtcEpoch());
+    Serial.printf("home ok=%d biome=%u\n", ok ? 1 : 0, (unsigned)pet.activeBiome());
+    Serial.println("DONE");
+  } else if (line.startsWith("BALLS ")) {
+    int bp = 0, bg = 0, bu = 0, bm = 0;
+    if (sscanf(line.c_str() + 6, "%d %d %d %d", &bp, &bg, &bu, &bm) == 4) {
+      pet.setBalls((uint8_t)(bp < 0 ? 0 : bp), (uint8_t)(bg < 0 ? 0 : bg),
+                   (uint8_t)(bu < 0 ? 0 : bu), (uint8_t)(bm < 0 ? 0 : bm));
+      Serial.printf("balls=%u/%u/%u/%u\n",
+                    (unsigned)pet.balls[BALL_POKE], (unsigned)pet.balls[BALL_GREAT],
+                    (unsigned)pet.balls[BALL_ULTRA], (unsigned)pet.balls[BALL_MASTER]);
+    } else {
+      Serial.println("usage: BALLS <poke> <great> <ultra> <master>");
+    }
     Serial.println("DONE");
   } else if (line.startsWith("NICK ")) {
     pet.rename(line.substring(5).c_str());
@@ -1368,7 +1464,10 @@ void handleTouch() {
     swallowGesture = (dimStage > 0) || screenOff;  // si estaba a oscuras, solo despierta
     sliderDrag = !swallowGesture && clockSliderHit(x, y);
     if (sliderDrag) { swallowGesture = true; clockSliderSet(x); }
-    if (screenOff) pet.setScreenOff(false);        // waking the screen wakes it
+    if (screenOff) {
+      pet.setScreenOff(false);        // waking the screen wakes it
+      pet.onScreenWake(rtcEpoch());   // 60s grace period for active wild spawns
+    }
     screenOff = false;
     lastInteract = millis();
   } else if (pressed) {  // still pressed
@@ -1419,6 +1518,8 @@ void onSwipeV(int dir) {
   if (uiCurrentScreen() == SCR_DEXPICK || uiCurrentScreen() == SCR_GYMPICK)
     return;                 // on the chooser, vertical does nothing: pick a row
   if (menuOpen) { menuOpen = false; return; }   // any swipe closes the menu
+  if (exploreOpen) { exploreOpen = false; return; }
+  if (wildBoxFull) return;
   if (battleOpen) return;   // no swiping out of a fight
   if (pickOpen) { pickOpen = false; return; }
   if (lanOpen) { lanLeave(); lanOpen = false; return; }
@@ -1499,13 +1600,12 @@ void renderMonSheet(const PartyMon &m, bool fromBox) {
            party.atkOf(m), party.defOf(m), party.speOf(m), party.vitOf(m));
   uiTextFit(UIF_SMALL, CX, 308, st, UI_INK, 1, 380);
 
-  // Bringing one back is only offered while an egg is waiting. Otherwise it
-  // would silently destroy whatever creature is currently alive, and a rule the
-  // player cannot see is worse than a button they cannot press. A box creature
-  // goes to the party instead, which is always allowed if there is room.
-  bool leftOk = fromBox ? (party.firstFree() >= 0)
-                        : (pet.isEgg() && !pet.awaitingStarter());
-  const char *leftLbl = fromBox ? T(S_BOX_TAKE) : T(S_REVIVE);
+  bool isWildMon = fromBox && m.isWildUntrained();
+  bool leftOk = isWildMon ? (pet.isEgg() && !pet.awaitingStarter())
+                : fromBox ? (party.firstFree() >= 0)
+                          : (pet.isEgg() && !pet.awaitingStarter());
+  const char *leftLbl = isWildMon ? T(S_RAISE_BTN)
+                        : fromBox ? T(S_BOX_TAKE) : T(S_REVIVE);
   gfx->fillRoundRect(PDET_L_X, PDET_BTN_Y, PDET_L_W, PDET_BTN_H, 10,
                      leftOk ? UI_BAR_OK : UI_TRACK_TEXT);
   gfx->drawRoundRect(PDET_L_X, PDET_BTN_Y, PDET_L_W, PDET_BTN_H, 10, UI_INK);
@@ -1517,17 +1617,9 @@ void renderMonSheet(const PartyMon &m, bool fromBox) {
   uiTextFit(UIF_SMALL, PDET_R_X + PDET_R_W / 2, PDET_BTN_Y + PDET_BTN_H / 2 + 7,
             T(S_RELEASE_BTN), UI_WHITE, 1, PDET_R_W - 8);
 
-  // WHY the button is dead, ABOVE it and in a colour that can be read.
-  //
-  // This used to sit BELOW the buttons in UI_TRACK_TEXT -- pale beige on a pale
-  // background, at the smallest text size, eight pixels above "tap: back". It
-  // was reported as "every time I hit bring back it just buzzes": the refusal
-  // was correct (reviving would destroy the creature you are raising) but the
-  // reason was invisible, so the button read as broken rather than disabled.
-  // Above the button there is clear space between it and the stat line, and
-  // that is also where the eye is already travelling.
   if (!leftOk) {
-    const char *why = fromBox ? T(S_PARTY_FULL) : T(S_REVIVE_EGG);
+    const char *why = isWildMon ? T(S_REVIVE_EGG)
+                      : fromBox ? T(S_PARTY_FULL) : T(S_REVIVE_EGG);
     uiTextFit(UIF_TINY, CX, PDET_BTN_Y - 8, why, UI_BAR_WARN, 1, 340);
   }
   uiText(UIF_SMALL, CX, 418, T(S_BACK), UI_TRACK_TEXT, 1);
@@ -1764,6 +1856,8 @@ void onSwipe(int dir) {
   if (rpickSwipe(dir)) return;
   if (pet.awaitingStarter()) return;  // blocked during the starter choice
   if (menuOpen) { menuOpen = false; return; }   // any swipe closes the menu
+  if (exploreOpen) { exploreOpen = false; return; }
+  if (wildBoxFull) return;
   if (battleOpen) return;   // no swiping out of a fight
   if (pickOpen) {   // horizontal pages the candidates, as everywhere else
     uint8_t pages = (pickCandidates() + PICK_PER_PAGE - 1) / PICK_PER_PAGE;
@@ -1880,6 +1974,29 @@ void onTap(int16_t x, int16_t y) {
     battleTap(x, y);
     return;
   }
+  if (wildBoxFull) {
+    int c1t, c1b, c2t, c2b;
+    uiConfirmRects(&c1t, &c1b, &c2t, &c2b);
+    if (x >= CONFIRM_BTN_X && x <= CONFIRM_BTN_X + CONFIRM_BTN_W) {
+      if (y >= c1t && y <= c1b) {          // Replace a Box mon
+        wildBoxFull = false;
+        wildBoxPick = true;
+        partyOpen = true;
+        boxOpen = true;
+        boxPage = 0;
+        boxDetail = 0;
+        sfxPlay(SFX_TAP);
+      } else if (y >= c2t && y <= c2b) {   // Let the caught mon go
+        wildBoxFull = false;
+        sfxPlay(SFX_BYE);
+      }
+    }
+    return;
+  }
+  if (exploreOpen) {
+    exploreTap(x, y);
+    return;
+  }
   if (playerOpen) {
     if (playerPage == 0 && y >= 32 && y < 68) {   // the name: rename yourself
       openKeyboardFor(KB_TRAINER);
@@ -1991,13 +2108,18 @@ void onTap(int16_t x, int16_t y) {
     bool inPanel = (x >= MENU_X && x <= MENU_X + MENU_W &&
                     y >= MENU_Y && y <= MENU_Y + MENU_H);
     if (!inPanel) { menuOpen = false; return; }   // tap outside = back to the pet
-    for (int i = MENU_DEX; i < MENU_ROWS; i++) {
+    for (int i = MENU_EXPLORE; i < MENU_ROWS; i++) {
       int ry = MENU_ROW_Y(i);
       if (x < MENU_X + 18 || x > MENU_X + MENU_W - 18) continue;
       if (y < ry || y > ry + MENU_ROW_H) continue;
       sfxPlay(SFX_TAP);
       menuOpen = false;
-      if (i == MENU_DEX) { galleryOpen = true; galleryPick = true; galleryPage = 0; rpickPage = 0; galleryDetail = 0; galleryDirty = true; }
+      if (i == MENU_EXPLORE) {
+        if (pet.isEgg() || pet.sleeping || pet.ceremony != CER_NONE) { sfxPlay(SFX_DENY); return; }
+        exploreOpen = true;
+        exploreMsgUntil = 0;
+      }
+      else if (i == MENU_DEX) { galleryOpen = true; galleryPick = true; galleryPage = 0; rpickPage = 0; galleryDetail = 0; galleryDirty = true; }
       else if (i == MENU_JUKE) { openJukebox(); }
       else if (i == MENU_SETTINGS) { openClock(); }
       return;                                     // MENU_CLOSE: just shut
@@ -2125,12 +2247,38 @@ void onTap(int16_t x, int16_t y) {
     return;
   }
   if (pet.isEgg()) {
+    // "RAISE FROM BOX" button (only when waiting egg + untrained wild mon in Box)
+    if (!pet.awaitingStarter() && party.hasWildUntrainedInBox() &&
+        x >= 123 && x <= 343 && y >= 314 && y <= 342) {
+      partyOpen = true;
+      boxOpen = true;
+      boxPage = 0;
+      boxDetail = 0;
+      boxSwapFrom = 0;
+      boxSel = 0;
+      sfxPlay(SFX_TAP);
+      return;
+    }
     // the region pill first, or choosing a region would also crack the egg --
     // and a near miss is swallowed rather than counted, since three taps hatch
     if (eggRegionTap(x, y)) return;
     pet.eggTap();
     sfxPlay(SFX_TAP);
     if (!pet.isEgg()) audioCry(pet.speciesId);   // it just hatched
+    return;
+  }
+  // Away indicator pill on left mid-sky: opens Explore directly
+  if (pet.isAway() && !pet.sleeping &&
+      x >= 44 && x <= 176 && y >= 108 && y <= 144) {
+    exploreOpen = true;
+    exploreMsgUntil = 0;
+    sfxPlay(SFX_TAP);
+    return;
+  }
+  // Active wild encounter in mid-ground right: tap to launch wild battle
+  if (pet.wildActive(rtcEpoch()) &&
+      x >= 304 && x <= 400 && y >= 156 && y <= 254) {
+    startWildBattle();
     return;
   }
   // evolution button: opens the evolve/keep dialog
@@ -2213,7 +2361,7 @@ uint16_t lerp565(uint16_t a, uint16_t b, int i, int n) {
 // biome of the live creature (eggs are always meadow) unless overridden
 static uint8_t sceneBiome() {
   if (gBiomeOverride >= 0) return (uint8_t)gBiomeOverride;
-  return pet.isEgg() ? BIOME_MEADOW : DEX_TBL[pet.speciesId].biome;
+  return pet.isEgg() ? BIOME_MEADOW : pet.activeBiome();
 }
 
 // hour of day 0-23 (from the real time cached every 30s; 13 if there is no clock)
@@ -2558,7 +2706,7 @@ static void drawVolcano(uint32_t now, bool night, uint16_t top, uint16_t bot) {
     }
 
   // a SLUGMA creeping along behind the pet, slowly
-  if (!gVolcanoTried) { gVolcanoTried = true; gVolcanoMon.load(218, false); }
+  if (!gWildSuppressResidents && !gVolcanoTried) { gVolcanoTried = true; gVolcanoMon.load(218, false); }
   if (gVolcanoMon.loaded) {
     const uint32_t P = 34000;
     uint32_t u = now % (2 * P);
@@ -2679,7 +2827,7 @@ static void drawBeach(uint32_t now, bool night, int h, uint16_t top, uint16_t bo
   // a WINGULL crossing the sky by day, turning round at each edge: the same
   // triangle-wave beat as the walkers, with a slow bob. Its walk cycle is the
   // wingbeat, so the walk action doubles as flying.
-  if (!night && !gBeachBirdTried) { gBeachBirdTried = true; gBeachBird.load(278, false); }
+  if (!gWildSuppressResidents && !night && !gBeachBirdTried) { gBeachBirdTried = true; gBeachBird.load(278, false); }
   if (!night && gBeachBird.loaded) {
     const uint32_t P = 17000;
     uint32_t u = (now + 5000) % (2 * P);
@@ -2694,7 +2842,7 @@ static void drawBeach(uint32_t now, bool night, int h, uint16_t top, uint16_t bo
 
   // an EXEGGUTOR pacing the waterline, small and far, turning at each end of its
   // beat. Behind the pet, in front of the sea.
-  if (!gBeachTried) { gBeachTried = true; gBeachMon.load(103, false); }
+  if (!gWildSuppressResidents && !gBeachTried) { gBeachTried = true; gBeachMon.load(103, false); }
   if (gBeachMon.loaded) {
     static const struct { int16_t y; uint16_t zoom; uint32_t period; uint32_t phase; int16_t lo, hi; } WK[1] = {
       { 262, 125, 30000, 0, 50, 420 } };
@@ -2870,7 +3018,7 @@ static void drawForest(uint32_t now, bool night, int h, uint16_t top, uint16_t b
   if (night) {                                               // day critters out, bat in
     if (gForestBee.loaded || gForestBug.loaded) { gForestBee.unload(); gForestBug.unload(); }
     gForestTried = false;
-    if (!gForestBatTried) { gForestBatTried = true; gForestBat.load(41, false); }
+    if (!gWildSuppressResidents && !gForestBatTried) { gForestBatTried = true; gForestBat.load(41, false); }
   } else {
     if (gForestBat.loaded) gForestBat.unload();
     gForestBatTried = false;
@@ -2883,7 +3031,7 @@ static void drawForest(uint32_t now, bool night, int h, uint16_t top, uint16_t b
     if (!gForestBat.has(act)) act = PMD_IDLE;
     drawPmdActZ(gForestBat, act, x, y, now, true, false, 1, 100, 220);
   }
-  if (!night && !gForestTried) { gForestTried = true; gForestBee.load(15, false); gForestBug.load(10, false); }
+  if (!gWildSuppressResidents && !night && !gForestTried) { gForestTried = true; gForestBee.load(15, false); gForestBug.load(10, false); }
   if (!night && gForestBug.loaded) {
     const uint32_t P = 26000;
     uint32_t u = now % (2 * P);
@@ -3073,7 +3221,7 @@ static void drawSnow(uint32_t now, bool night, int h, uint16_t top, uint16_t bot
 
   // the walker: a PIPLUP waddling slowly behind the pet at any hour (SEEL
   // instead if the Sinnoh pack is not on the card, so it is not left empty)
-  if (!gSnowMonDex) {
+  if (!gWildSuppressResidents && !gSnowMonDex) {
     gSnowMonDex = 393;
     if (!gSnowMon.load(393, false)) { gSnowMonDex = 86; gSnowMon.load(86, false); }
   }
@@ -3137,7 +3285,7 @@ static void drawMeadow(uint32_t now, bool night, int h, uint16_t top, uint16_t b
 
   // residents: the flyer by day/night (the rattata is drawn mid-grass below)
   int16_t wantFly = night ? 49 : 12;
-  if (gMeadowFlyDex != wantFly) { gMeadowFly.unload(); gMeadowFlyDex = wantFly; gMeadowFly.load(wantFly, false); }
+  if (!gWildSuppressResidents && gMeadowFlyDex != wantFly) { gMeadowFly.unload(); gMeadowFlyDex = wantFly; gMeadowFly.load(wantFly, false); }
   if (gMeadowFly.loaded) {
     float ph = now / 6200.0f;
     int x = 200 + (int)(120.0f * sinf(ph)), y = 188 + (int)(14.0f * sinf(now / 1500.0f));
@@ -3146,7 +3294,7 @@ static void drawMeadow(uint32_t now, bool night, int h, uint16_t top, uint16_t b
     drawPmdActZ(gMeadowFly, act, x, y, now, true, false, 1, 110, 220);
   }
   if (night) { if (gMeadowWalk.loaded) gMeadowWalk.unload(); gMeadowWalkTried = false; }
-  else if (!gMeadowWalkTried) { gMeadowWalkTried = true; gMeadowWalk.load(19, false); }
+  else if (!gWildSuppressResidents && !gMeadowWalkTried) { gMeadowWalkTried = true; gMeadowWalk.load(19, false); }
 
   // grass tones, dark to bright, and the flower palette (day / night)
   uint16_t gT[4];
@@ -3402,7 +3550,7 @@ static void drawMountain(uint32_t now, bool night, int h, uint16_t top, uint16_t
 
   // residents: FEAROW soars by day / GOLBAT at night, a GEODUDE or CUBONE trundles behind the pet
   int16_t day = night ? 0 : 1;
-  if (gMtnDay != day) {
+  if (!gWildSuppressResidents && gMtnDay != day) {
     gMtnFly.unload(); gMtnWalk.unload(); gMtnDay = day;
     gMtnFly.load(day ? 22 : 42, false);
     gMtnWalk.load(day ? 74 : 104, false);
@@ -3653,7 +3801,7 @@ static void drawGraveyard(uint32_t now, bool night, int h, uint16_t top, uint16_
 
   // the small ghost: GASTLY by day, HAUNTER at night, drifting about the upper air
   int16_t want = night ? 93 : 92;
-  if (gGhostDex != want) { gGhostMon.unload(); gGhostDex = want; gGhostMon.load(want, false); }
+  if (!gWildSuppressResidents && gGhostDex != want) { gGhostMon.unload(); gGhostDex = want; gGhostMon.load(want, false); }
   if (gGhostMon.loaded) {
     float ph = now / 7400.0f;
     int x = 180 + (int)(110.0f * sinf(ph)), y = 176 + (int)(12.0f * sinf(now / 1900.0f));
@@ -3717,6 +3865,12 @@ void drawScene(uint8_t biome, uint32_t now, bool night) {
             lerp565(top, bot, biome == BIOME_BEACH ? SEA_TOP : HORIZON - 6, HORIZON), now);  // setting sun
   }
 
+  // PSRAM safety: while a wild Pokemon sprite is loaded on the home screen,
+  // temporarily evict passive background biome residents instead of allocating
+  // an extra concurrent 110-180 KB PMD buffer.
+  if (gWildSuppressResidents) {
+    unloadBiomeResidents();
+  }
   // beach sea: a strip of water over the sand
   uint16_t soil = BIOME_SOIL[biome < BIOME_COUNT ? biome : 0];
   if (night) soil = lerp565(soil, C565(0x16, 0x1c, 0x30), 9, 16);
@@ -3825,6 +3979,7 @@ uint8_t uiCurrentScreen() {
   if (gameOpen || sackOpen || spdOpen) return SCR_GAME;
   if (trainOpen) return SCR_TRAIN;
   if (jukeOpen) return SCR_JUKEBOX;
+  if (exploreOpen) return SCR_EXPLORE;
   if (menuOpen) return SCR_MENU;
   return SCR_MAIN;
 }
@@ -3912,6 +4067,10 @@ void render() {
     renderJukebox();
     return;
   }
+  if (exploreOpen) {
+    renderExplore();
+    return;
+  }
   if (kbOpen) {
     renderKeyboard();
     return;
@@ -3983,7 +4142,14 @@ void render() {
     char reg[24];
     snprintf(reg, sizeof(reg), T(S_POKEDEX_FMT), pet.registeredCount(), DEX_COUNT);
     gfx->fillRect(0, 312, 466, 154, gNight ? UI_BG_NIGHT : UI_BG_DAY);
-    uiText(UIF_SMALL, CX, 344 + 14, reg, inkColor(), 1);
+    if (!pet.awaitingStarter() && party.hasWildUntrainedInBox()) {
+      gfx->fillRoundRect(123, 314, 220, 28, 10, UI_BAR_OK);
+      gfx->drawRoundRect(123, 314, 220, 28, 10, UI_INK);
+      uiTextFit(UIF_TINY, CX, 333, T(S_RAISE_BOX), UI_BG_DAY, 1, 206);
+      uiText(UIF_TINY, CX, 360, reg, inkColor(), 1);
+    } else {
+      uiText(UIF_SMALL, CX, 344 + 14, reg, inkColor(), 1);
+    }
 
     // Which generation this egg comes from. It lives HERE rather than in the
     // settings screen because this is the only moment it does anything: the
@@ -4000,7 +4166,11 @@ void render() {
     const char *st = statusMsg();
     drawHeader(name, gNight ? UI_INK_NIGHT : nameOnSky(d.accent), (st && st[0]) ? st : lvl);
     drawStreakBadge();
+    uint32_t nowMs = millis();
+    drawAwayIndicator(nowMs);
+    drawWildEncounter(nowMs);
     drawPet();
+    drawHostileCue(nowMs);
     drawEatFood();
     drawBath();
     drawPoops();
@@ -4064,6 +4234,12 @@ void render() {
       gfx->drawRoundRect(53, 176, 360, 74, 16, UI_INK);
       uiTextFit(UIF_SMALL, CX, 206 + 14, b, UI_WHITE, 1, 340);
     }
+  }
+
+  if (wildBoxFull) {
+    drawConfirmPanel(T(S_BOX_FULL_CATCH), DEX_TBL[wildPendingCatch.dex].name, nullptr,
+                     UI_BAR_WARN, T(S_BOX_BTN), UI_BAR_OK, UI_BG_DAY,
+                     T(S_PARTY_LETGO), UI_BAR_BAD, UI_WHITE);
   }
 
   if (menuOpen) drawMenu();
@@ -4842,6 +5018,34 @@ void renderClock() {
       gfx->drawRoundRect(x, y, LANG_CELL_W, LANG_CELL_H, 12, UI_INK);
       uiText(langFont, x + LANG_CELL_W / 2, y + LANG_CELL_H / 2 + 7, LANG_NAMES[lg], on ? UI_BG_DAY : UI_INK, 1);
     }
+  } else if (settingsPage == SET_WILD) {
+    settingsTitle(T(S_SET_WILD));
+    for (int i = 0; i < REGION_ALL; i++) {
+      int x, y;
+      langCell(i, x, y);
+      bool avail = regionAvailable((uint8_t)i);
+      bool on = avail && ((pet.wildRegions & (uint16_t)(1u << i)) != 0);
+      uint16_t bg = !avail ? UI_TRACK_TEXT : on ? UI_BAR_OK : UI_WHITE;
+      uint16_t fg = !avail ? 0x8410 : on ? UI_BG_DAY : UI_INK;
+      gfx->fillRoundRect(x, y, LANG_CELL_W, LANG_CELL_H, 12, bg);
+      gfx->drawRoundRect(x, y, LANG_CELL_W, LANG_CELL_H, 12, avail ? UI_INK : 0x8410);
+      // Checkbox square on the left of each region pill
+      int bx = x + 10, by = y + (LANG_CELL_H - 16) / 2;
+      gfx->drawRect(bx, by, 16, 16, fg);
+      if (on) {
+        gfx->fillRect(bx + 3, by + 3, 10, 10, fg);
+      } else if (!avail) {
+        gfx->drawLine(bx + 2, by + 2, bx + 13, by + 13, fg);
+        gfx->drawLine(bx + 13, by + 2, bx + 2, by + 13, fg);
+      }
+      uiTextFit(UIF_SMALL, x + 32 + (LANG_CELL_W - 38) / 2, y + LANG_CELL_H / 2 + 7,
+                REGIONS[i].name, fg, 1, LANG_CELL_W - 40);
+    }
+    // 8th cell slot (bottom-right): compact legend / count of enabled regions
+    int hx, hy;
+    langCell(7, hx, hy);
+    uiTextFit(UIF_TINY, hx + LANG_CELL_W / 2, hy + LANG_CELL_H / 2 + 5,
+              T(S_WILD_REG_HINT), UI_TRACK_TEXT, 1, LANG_CELL_W - 8);
   } else {
     settingsTitle(T(S_ABOUT));
     drawLogo(217);
@@ -4947,6 +5151,16 @@ void clockTap(int16_t x, int16_t y) {
       if (x >= cx && x < cx + LANG_CELL_W && y >= cy && y < cy + LANG_CELL_H) {
         setLang(LANG_ORDER[i]);
         sfxPlay(SFX_TAP);
+        return;
+      }
+    }
+  } else if (settingsPage == SET_WILD) {
+    for (int i = 0; i < REGION_ALL; i++) {
+      int cx, cy;
+      langCell(i, cx, cy);
+      if (x >= cx && x < cx + LANG_CELL_W && y >= cy && y < cy + LANG_CELL_H) {
+        if (pet.toggleWildRegion((uint8_t)i)) sfxPlay(SFX_TAP);
+        else sfxPlay(SFX_DENY);
         return;
       }
     }
@@ -5464,6 +5678,8 @@ void startLinkBattle() {
   if (!btlSquadN) return;
   btlYou = btlSquad[0];
   btlLink = true;
+  btlWild = false;
+  btlBallAnim = 0;
   btlLinkHost = lan.isHost;
   btlTrainer = -1;
   btlHard = false;
@@ -5474,6 +5690,8 @@ void startLinkBattle() {
   btlFoe = btlFoeSquad[0];
   btlMyAct = 0;
   btlMsgCount = 0;
+  btlWild = false;
+  btlBallAnim = 0;
   btlOver = false;
   btlWon = false;
   btlMenu = 0;
@@ -5502,6 +5720,8 @@ void startTrainerBattle(uint8_t idx, bool hard) {
   buildSquad(top, hard ? tr.count : TRAINER_TEAM_MAX, squadMask);
   if (!btlSquadN) return;
   btlTrainer = (int8_t)idx;
+  btlWild = false;
+  btlBallAnim = 0;
   btlHard = hard;
   btlFoeAt = 0;
   const Trainer &t = TRAINERS[idx];
@@ -5539,6 +5759,8 @@ void startBattle(int16_t dex, uint8_t lvl) {
   foe.relearnFromLevel();
   combatantFromPet(btlFoe, foe);
   btlMsgCount = 0;
+  btlWild = false;
+  btlBallAnim = 0;
   btlOver = false;
   btlWon = false;
   btlMenu = 0;
@@ -5553,6 +5775,104 @@ void startBattle(int16_t dex, uint8_t lvl) {
   audioMusic(MUS_BATTLE);
   btlLungeUntil[0] = btlLungeUntil[1] = 0;
   btlHitUntil[0] = btlHitUntil[1] = 0;
+  battleOpen = true;
+}
+
+// Launch a wild encounter battle from the home screen.
+void startWildBattle() {
+  uint32_t ep = rtcEpoch();
+  if (pet.isEgg() || pet.sleeping || pet.ceremony != CER_NONE) return;
+  if (!pet.wildActive(ep)) return;
+  uint8_t cost = pet.wildBattleEneCost();
+  if (pet.energy < cost) {
+    sfxPlay(SFX_DENY);
+    return;
+  }
+  pet.energy = (uint8_t)(pet.energy - cost);
+  pet.saveNow();
+
+  // Unload home wild sprite before streaming battle sprites (PSRAM budget).
+  gWildMon.unload();
+  gWildLoadedDex = 0;
+  gWildLoadedShiny = false;
+
+  buildSquad(0, TRAINER_TEAM_MAX, 0xFFFF);
+  if (!btlSquadN) return;
+
+  // Build wild foe with legal level-up moves up to wildLevel (ensuring at
+  // least one attacking move).
+  Pet foe;
+  foe.speciesId = pet.wildDex;
+  foe.shiny = pet.wildShiny;
+  foe.ivAtk = foe.ivDef = foe.ivSpe = foe.ivHp = 16;
+  foe.ageMinutes = (uint32_t)(pet.wildLevel ? pet.wildLevel - 1 : 0) * MINUTES_PER_LEVEL;
+  uint8_t nLearn = learnCount(foe.speciesId);
+  uint8_t lvl = foe.level();
+  for (int i = 0; i < MOVE_SLOTS; i++) foe.moves[i] = 0;
+  // Collect newest/strongest legal level-up moves up to wildLevel
+  int16_t bestSc[MOVE_SLOTS] = { 0, 0, 0, 0 };
+  for (uint8_t i = 0; i < nLearn; i++) {
+    uint8_t at = learnLevel(foe.speciesId, i);
+    if (at == 0 || at > lvl) continue;
+    uint8_t mv = learnMove(foe.speciesId, i);
+    if (!mv || mv >= MOVE_COUNT || foe.knowsMove(mv)) continue;
+    const MoveEntry &m = MOVE_TBL[mv];
+    int16_t sc = (m.cat == MC_STATUS) ? 10 : ((int16_t)m.power + 25);
+    sc += at;
+    int slot = -1;
+    for (int s = 0; s < MOVE_SLOTS; s++)
+      if (sc > bestSc[s]) { slot = s; break; }
+    if (slot < 0) continue;
+    for (int s = MOVE_SLOTS - 1; s > slot; s--) {
+      bestSc[s] = bestSc[s - 1];
+      foe.moves[s] = foe.moves[s - 1];
+    }
+    bestSc[slot] = sc;
+    foe.moves[slot] = mv;
+  }
+  if (foe.moveCount() == 0) foe.relearnFromLevel();
+  bool hasAtk = false;
+  for (int i = 0; i < MOVE_SLOTS; i++)
+    if (foe.moves[i] && MOVE_TBL[foe.moves[i]].cat != MC_STATUS) hasAtk = true;
+  if (!hasAtk) {
+    uint8_t fallback = 0;
+    for (uint8_t i = 0; i < nLearn; i++) {
+      uint8_t mv = learnMove(foe.speciesId, i);
+      if (mv && mv < MOVE_COUNT && MOVE_TBL[mv].cat != MC_STATUS) { fallback = mv; break; }
+    }
+    if (!fallback) {
+      for (uint8_t mv = 1; mv < MOVE_COUNT; mv++)
+        if (MOVE_TBL[mv].cat != MC_STATUS && MOVE_TBL[mv].power >= 35 && MOVE_TBL[mv].power <= 50) {
+          fallback = mv; break;
+        }
+    }
+    if (fallback) foe.moves[0] = fallback;
+  }
+
+  combatantFromPet(btlFoe, foe);
+  btlWild = true;
+  btlLink = false;
+  btlTrainer = -1;
+  btlHard = false;
+  btlWildCaught = false;
+  btlWildGotBall = false;
+  btlBallAnim = 0;
+  btlMsgCount = 0;
+  btlOver = false;
+  btlWon = false;
+  btlMenu = 0;
+  btlWinUntil = 0;
+  btlSwapWho = -1;
+  btlFaintUntil[0] = btlFaintUntil[1] = 0;
+  btlEnterUntil[0] = btlEnterUntil[1] = 0;
+  btlHpShown[0] = btlYou.maxHp;
+  btlHpShown[1] = btlFoe.maxHp;
+  btlSyncSprite(0, btlYou);
+  btlSyncSprite(1, btlFoe);
+  btlLungeUntil[0] = btlLungeUntil[1] = 0;
+  btlHitUntil[0] = btlHitUntil[1] = 0;
+  audioPlayTrack(TUNE_WILD);
+  btlSay(T(S_WILD_APPEAR_FMT), btlFoe.name);
   battleOpen = true;
 }
 
@@ -5746,6 +6066,9 @@ static void btlResolve(uint8_t yourMove) {
       pet.winBadge(btlRegion, btlTrainer, btlHard);
       btlNewBadge = true;
     }
+    if (btlWon && btlTrainer >= 0) {
+      pet.awardGymWinBalls(btlRegion, (uint8_t)btlTrainer, btlHard);
+    }
     // A badge and nothing else made the ladder a one-way checklist. A win now
     // trains the creature that fought for it -- so a leader you can already
     // beat is worth returning to. It goes to the LIVE pet only: banked members
@@ -5756,6 +6079,32 @@ static void btlResolve(uint8_t yourMove) {
       // Later leaders are worth more, and hard mode is worth roughly double.
       uint8_t amt = (btlHard ? 6 + random(5) : 3 + random(3)) + btlTrainer / 3;
       btlTrainGain = pet.rewardTraining(amt, btlTrainWhich);
+    }
+    if (btlWild) {
+      if (btlWon) {
+        btlTrainGain = pet.wildKoReward(btlFoe.dex, btlTrainWhich, btlWildGotBall);
+        pet.clearWildSpawn(rtcEpoch());
+        audioMusic(MUS_VICTORY);
+        sfxPlay(SFX_VICTORY);
+        btlSay("%s", T(S_BTL_WIN));
+        if (btlTrainGain) {
+          static const StrId TN[3] = { S_TR_ATK, S_TR_DEF, S_TR_SPE };
+          btlSay(T(S_WIN_TRAIN_FMT), T(TN[btlTrainWhich % 3]), btlTrainGain);
+        }
+        if (btlWildGotBall) {
+          btlSay(T(S_BALL_GOT_FMT), 1u, ballName(BALL_POKE));
+        }
+        return;
+      } else {
+        // Wild loss: -10 JOY, -10 ENE, wild Pokemon flees (no direct runaway trigger).
+        pet.joy = pet.joy > 10 ? (uint8_t)(pet.joy - 10) : 0;
+        pet.energy = pet.energy > 10 ? (uint8_t)(pet.energy - 10) : 0;
+        pet.clearWildSpawn(rtcEpoch());
+        audioMusic(MUS_NONE);
+        btlSay("%s", T(S_BTL_LOSE));
+        btlSay("%s", T(S_WILD_FLED));
+        return;
+      }
     }
     audioMusic(btlWon ? MUS_VICTORY : MUS_NONE);
     if (btlWon) sfxPlay(SFX_VICTORY);
@@ -5824,6 +6173,7 @@ static void btlSide(int tx, int ty, int sx, int sy, const Combatant &c, uint8_t 
     ox += ((left / 50) % 2) ? 5 : -5;      // jitter
   }
 
+  if (who == 1 && btlBallAnim >= 2) return;  // foe is inside the shaking Poke Ball
   // Real PMD playback when the sprite streamed: attack while lunging, hurt
   // while flinching, idle otherwise. `has()` guards every one, because not
   // every species ships every action -- falling through to idle, and to the
@@ -5914,8 +6264,12 @@ void renderWin() {
   } else if (btlPetIn && btlTrainer >= 0) {
     uiTextFit(UIF_TINY, CX, 358, T(S_WIN_MAXED), UI_TRACK_TEXT, 1, 300);
   }
+  if (pet.showBallToast()) {
+    snprintf(l, sizeof(l), T(S_BALL_GOT_FMT), (unsigned)pet.ballToastQty, ballName(pet.ballToastType));
+    uiTextFit(UIF_TINY, CX, 376, l, UI_BAR_WARN, 1, 300);
+  }
 
-  uiText(UIF_SMALL, CX, 394, T(S_BACK), UI_TRACK_TEXT, 1);
+  uiText(UIF_SMALL, CX, 398, T(S_BACK), UI_TRACK_TEXT, 1);
   gfx->flush();
 }
 
@@ -5932,6 +6286,73 @@ void renderBattle() {
   // name like BLASTOISE was losing its first characters off the edge
   btlSide(82, 82, 300, 62, btlFoe, 1);    // foe reads top-left, sprite top-right
   btlSide(250, 190, 76, 168, btlYou, 0);  // you read bottom-right, sprite bottom-left
+
+  // Wild Poke Ball throw arc, 1-3 wobble shakes, and capture star burst
+  if (btlBallAnim) {
+    uint32_t now = millis();
+    uint32_t el = now - btlBallStartMs;
+    const uint32_t THROW_MS = 520;
+    const uint32_t SHAKE_MS = 540;
+    uint32_t wobEnd = THROW_MS + (uint32_t)btlBallShakes * SHAKE_MS;
+    if (el < THROW_MS) {
+      btlBallAnim = 1;
+      float t = (float)el / (float)THROW_MS;
+      int bx = 118 + (int)((324 - 118) * t);
+      int by = 212 + (int)((136 - 212) * t - 92.0f * sinf(t * 3.14159f));
+      drawMiniBall(bx, by, 13 - (int)(3 * t), btlBallType);
+    } else if (el < wobEnd) {
+      btlBallAnim = 2;
+      uint32_t wel = el - THROW_MS;
+      uint8_t sk = (uint8_t)(wel / SHAKE_MS) + 1;
+      if (sk != btlBallLastShake) {
+        btlBallLastShake = sk;
+        sfxPlay(SFX_TAP);
+      }
+      float st = (float)(wel % SHAKE_MS) / (float)SHAKE_MS;
+      int dx = (int)(sinf(st * 6.28318f) * 8.0f * (1.0f - st * 0.35f));
+      drawMiniBall(324 + dx, 136, 12, btlBallType);
+    } else if (btlBallSuccess && el < wobEnd + 700) {
+      if (btlBallAnim != 3) {
+        btlBallAnim = 3;
+        sfxPlay(SFX_VICTORY);
+        audioMusic(MUS_VICTORY);
+      }
+      drawMiniBall(324, 136, 12, btlBallType);
+      float bt = (float)(el - wobEnd) / 700.0f;
+      for (int s = 0; s < 5; s++) {
+        float ang = -1.57f + (s - 2) * 0.65f;
+        int sx = 324 + (int)(cosf(ang) * (16 + bt * 26));
+        int sy = 132 + (int)(sinf(ang) * (16 + bt * 26));
+        gfx->fillCircle(sx, sy, 3, 0xFFE0);
+      }
+    } else {
+      // Animation finished: resolve capture or break-out
+      btlBallAnim = 0;
+      if (btlBallSuccess) {
+        PartyMon caughtMon = pet.makeWildCaughtMon(btlFoe.dex, btlFoe.shiny);
+        pet.clearWildSpawn(rtcEpoch());
+        btlOver = true;
+        btlWon = true;
+        btlWildCaught = true;
+        if (!party.boxAdd(caughtMon)) {
+          wildPendingCatch = caughtMon;
+          wildBoxFull = true;
+        }
+        btlSay(T(S_CAUGHT_FMT), btlFoe.name);
+      } else {
+        sfxPlay(SFX_DENY);
+        btlSay("%s", T(S_BROKE_FREE));
+        btlResolve(0);  // ball throw consumed the player's turn; foe acts
+      }
+    }
+    gfx->fillRoundRect(BTL_GRID_X, BTL_GRID_Y, 328, BTL_CELL_H * 2 + 14, 12, UI_WHITE);
+    gfx->drawRoundRect(BTL_GRID_X, BTL_GRID_Y, 328, BTL_CELL_H * 2 + 14, 12, UI_INK);
+    char l[40];
+    snprintf(l, sizeof(l), T(S_THREW_BALL_FMT), ballName(btlBallType));
+    uiTextFit(UIF_SMALL, CX, BTL_GRID_Y + 56, l, UI_INK, 1, 300);
+    gfx->flush();
+    return;
+  }
 
   // Waiting on the other device. Without this the screen is identical to the
   // one where it is your turn, so a tap that has been sent and a tap that was
@@ -5951,19 +6372,48 @@ void renderBattle() {
       uiTextFit(UIF_TINY, CX, BTL_GRID_Y + 20 + i * 18, btlMsg[i], UI_INK, 1, 310);
     uiText(UIF_TINY, CX, BTL_GRID_Y + 92, "tap...", UI_TRACK_TEXT, 1);
   } else if (btlMenu == 0) {
-    // FIGHT across the top, then POKEMON and RUN side by side. Three full-width
-    // rows do not fit: the panel is round, and at that depth the chord is only
-    // ~250 px. The lower two reuse the move grid's cells, so they inherit its
-    // padded hit areas -- which is what made POKEMON hard to press before.
-    gfx->fillRoundRect(BTL_GRID_X, BTL_GRID_Y, 328, BTL_CELL_H, 10, UI_BG_DAY);
-    gfx->drawRoundRect(BTL_GRID_X, BTL_GRID_Y, 328, BTL_CELL_H, 10, UI_INK);
-    uiText(UIF_SMALL, CX, BTL_GRID_Y + 28, T(S_FIGHT), UI_INK, 1);
-    const char *low[2] = { T(S_BTL_SWITCH), T(S_BTL_RUN) };
-    for (int i = 0; i < 2; i++) {
-      int x = BTL_CELL_X(i + 2), y = BTL_CELL_Y(i + 2);
-      gfx->fillRoundRect(x, y, BTL_CELL_W, BTL_CELL_H, 10, UI_TRACK_TEXT);
-      gfx->drawRoundRect(x, y, BTL_CELL_W, BTL_CELL_H, 10, UI_INK);
-      uiTextFit(UIF_SMALL, x + BTL_CELL_W / 2, y + 28, low[i], UI_INK, 1, BTL_CELL_W - 12);
+    if (btlWild) {
+      // Wild battle 2x2 grid: FIGHT / BALL / POKEMON / RUN
+      const char *lbl[4] = { T(S_FIGHT), T(S_BALL_ACT), T(S_BTL_SWITCH), T(S_BTL_RUN) };
+      for (int i = 0; i < 4; i++) {
+        int x = BTL_CELL_X(i), y = BTL_CELL_Y(i);
+        uint16_t bg = (i == 0) ? UI_BG_DAY : (i == 1) ? C565(0xf9, 0xe2, 0xd8) : UI_TRACK_TEXT;
+        gfx->fillRoundRect(x, y, BTL_CELL_W, BTL_CELL_H, 10, bg);
+        gfx->drawRoundRect(x, y, BTL_CELL_W, BTL_CELL_H, 10, UI_INK);
+        if (i == 1) {
+          drawMiniBall(x + 24, y + BTL_CELL_H / 2, 9, BALL_POKE);
+          uiTextFit(UIF_SMALL, x + 38 + (BTL_CELL_W - 44) / 2, y + 28, lbl[i], UI_INK, 1, BTL_CELL_W - 48);
+        } else {
+          uiTextFit(UIF_SMALL, x + BTL_CELL_W / 2, y + 28, lbl[i], UI_INK, 1, BTL_CELL_W - 12);
+        }
+      }
+    } else {
+      // FIGHT across the top, then POKEMON and RUN side by side.
+      gfx->fillRoundRect(BTL_GRID_X, BTL_GRID_Y, 328, BTL_CELL_H, 10, UI_BG_DAY);
+      gfx->drawRoundRect(BTL_GRID_X, BTL_GRID_Y, 328, BTL_CELL_H, 10, UI_INK);
+      uiText(UIF_SMALL, CX, BTL_GRID_Y + 28, T(S_FIGHT), UI_INK, 1);
+      const char *low[2] = { T(S_BTL_SWITCH), T(S_BTL_RUN) };
+      for (int i = 0; i < 2; i++) {
+        int x = BTL_CELL_X(i + 2), y = BTL_CELL_Y(i + 2);
+        gfx->fillRoundRect(x, y, BTL_CELL_W, BTL_CELL_H, 10, UI_TRACK_TEXT);
+        gfx->drawRoundRect(x, y, BTL_CELL_W, BTL_CELL_H, 10, UI_INK);
+        uiTextFit(UIF_SMALL, x + BTL_CELL_W / 2, y + 28, low[i], UI_INK, 1, BTL_CELL_W - 12);
+      }
+    }
+  } else if (btlMenu == 4) {
+    // Wild battle Poke Ball picker (4 ball types with icons & counts)
+    drawBtlBack();
+    for (uint8_t i = 0; i < BALL_COUNT; i++) {
+      int x = BTL_CELL_X(i), y = BTL_CELL_Y(i);
+      bool have = pet.balls[i] > 0;
+      gfx->fillRoundRect(x, y, BTL_CELL_W, BTL_CELL_H, 10, have ? UI_WHITE : UI_TRACK_TEXT);
+      gfx->drawRoundRect(x, y, BTL_CELL_W, BTL_CELL_H, 10, have ? UI_INK : 0x8410);
+      drawMiniBall(x + 20, y + BTL_CELL_H / 2, 9, i);
+      uint16_t tc = have ? UI_INK : 0x8410;
+      uiTextFit(UIF_TINY, x + 36, y + 18, ballName(i), tc, 0, BTL_CELL_W - 42);
+      char cnt[12];
+      snprintf(cnt, sizeof(cnt), "x%u", (unsigned)pet.balls[i]);
+      uiText(UIF_TINY, x + 36, y + 37, cnt, have ? UI_BAR_OK : 0x8410, 0);
     }
   } else if (btlMenu == 3) {
     gfx->fillRoundRect(BTL_GRID_X, BTL_GRID_Y, 328, BTL_CELL_H, 10, UI_BG_DAY);
@@ -6106,12 +6556,15 @@ static void btlRun() {
   sfxPlay(SFX_DENY);
   btlFreeSprites();
   audioMusic(MUS_NONE);
+  if (btlWild) { pet.clearWildSpawn(rtcEpoch()); btlWild = false; }
   if (btlLink) { lanLeave(); btlLink = false; lanOpen = true; }
   battleOpen = false;
   btlMenu = 0;
+  btlBallAnim = 0;
 }
 
 void battleTap(int16_t x, int16_t y) {
+  if (btlBallAnim) return;    // let throw/wobble animation finish
   if (btlWinUntil) {          // dismiss the win screen and leave the fight
     btlWinUntil = 0;
     btlFreeSprites();
@@ -6124,7 +6577,9 @@ void battleTap(int16_t x, int16_t y) {
     btlMsgCount = 0;
     if (btlOver) {
       btlFreeSprites();
+      audioMusic(MUS_NONE);
       battleOpen = false;
+      btlWild = false;
       // Back to the LAN screen rather than all the way out: that is where a
       // rematch is offered, and re-pairing for every fight would be tedious.
       if (btlLink) { btlLink = false; lanOpen = true; }
@@ -6134,6 +6589,13 @@ void battleTap(int16_t x, int16_t y) {
     return;
   }
   if (btlMenu == 0) {
+    if (btlWild) {
+      if (btlCellHit(0, x, y)) { sfxPlay(SFX_TAP); btlMenu = 1; return; }  // FIGHT
+      if (btlCellHit(1, x, y)) { sfxPlay(SFX_TAP); btlMenu = 4; return; }  // BALL
+      if (btlCellHit(2, x, y)) { sfxPlay(SFX_TAP); btlMenu = 2; return; }  // POKEMON
+      if (btlCellHit(3, x, y)) { sfxPlay(SFX_TAP); btlMenu = 3; return; }  // RUN
+      return;
+    }
     if (x >= BTL_GRID_X - BTL_HIT_PAD && x <= BTL_GRID_X + 328 + BTL_HIT_PAD &&
         y >= BTL_HIT_Y0(0) && y <= BTL_HIT_Y1(0)) {
       sfxPlay(SFX_TAP);
@@ -6142,6 +6604,29 @@ void battleTap(int16_t x, int16_t y) {
     }
     if (btlCellHit(2, x, y)) { sfxPlay(SFX_TAP); btlMenu = 2; return; }
     if (btlCellHit(3, x, y)) { sfxPlay(SFX_TAP); btlMenu = 3; return; }
+    return;
+  }
+  if (btlMenu == 4) {
+    if (btlBackTap(x, y)) return;
+    for (uint8_t i = 0; i < BALL_COUNT; i++) {
+      if (!btlCellHit(i, x, y)) continue;
+      if (!pet.useBall(i)) { sfxPlay(SFX_DENY); return; }
+      float prob = calcWildCatchProb(btlFoe.dex, btlFoe.hp, btlFoe.maxHp, btlFoe.ailment, i);
+      bool caught = (i == BALL_MASTER) || ((float)random(10000) < prob * 10000.0f);
+      uint8_t shakes = caught ? 3 : (uint8_t)(1 + (int)(prob * 2.5f));
+      if (shakes < 1) shakes = 1;
+      if (shakes > 3) shakes = 3;
+      btlBallType = i;
+      btlBallSuccess = caught;
+      btlBallShakes = shakes;
+      btlBallLastShake = 0;
+      btlBallStartMs = millis();
+      btlBallAnim = 1;
+      btlMenu = 0;
+      sfxPlay(SFX_TAP);
+      return;
+    }
+    btlMenu = 0;
     return;
   }
   if (btlMenu == 3) {
@@ -6267,11 +6752,18 @@ static void renderPlayerBadges() {
   }
   char l[32];
   snprintf(l, sizeof(l), T(S_STREAK_FMT), pet.streak, pet.bestStreak);
-  uiText(UIF_SMALL, CX, 312, l, UI_INK, 1);
+  uiText(UIF_SMALL, CX, 304, l, UI_INK, 1);
   snprintf(l, sizeof(l), T(S_POKEDEX_FMT), pet.registeredCount(), DEX_COUNT);
-  uiText(UIF_SMALL, CX, 336, l, UI_INK, 1);
+  uiText(UIF_SMALL, CX, 326, l, UI_INK, 1);
   snprintf(l, sizeof(l), T(S_PARTY_FMT), party.count());
-  uiText(UIF_SMALL, CX, 360, l, UI_INK, 1);
+  uiText(UIF_SMALL, CX, 348, l, UI_INK, 1);
+  // Poke Ball inventory row
+  for (uint8_t b = 0; b < BALL_COUNT; b++) {
+    int bx = 114 + b * 74;
+    drawMiniBall(bx, 370, 8, b);
+    snprintf(l, sizeof(l), "x%u", (unsigned)pet.balls[b]);
+    uiText(UIF_TINY, bx + 13, 375, l, pet.balls[b] ? UI_INK : UI_TRACK_TEXT, 0);
+  }
 }
 
 // Page 2: the medals. They used to sit on the creature's card; they belong with
@@ -7307,9 +7799,10 @@ void renderCard() {
 
 // ---------- menu overlay ----------
 
-// Row labels for the clickable menu buttons (MENU_DEX..MENU_CLOSE).
+// Row labels for the clickable menu buttons (MENU_EXPLORE..MENU_CLOSE).
 static void menuRowLabel(int i, char *out, size_t n) {
   switch (i) {
+    case MENU_EXPLORE: snprintf(out, n, "%s", T(S_EXPLORE)); break;
     case MENU_DEX: snprintf(out, n, T(S_POKEDEX_FMT), pet.registeredCount(), DEX_COUNT); break;
     case MENU_JUKE: snprintf(out, n, "%s", T(S_JUKEBOX)); break;
     case MENU_SETTINGS: snprintf(out, n, "%s", T(S_SETTINGS)); break;
@@ -7365,21 +7858,22 @@ void drawMenu() {
 
   drawMenuBattery(MENU_ROW_Y(MENU_BAT));
 
-  const int BTN_N = MENU_ROWS - MENU_DEX;
+  const int BTN_N = MENU_ROWS - MENU_EXPLORE;
   char lbls[MENU_ROWS][28];
   const char *lp[MENU_ROWS]; int lw[MENU_ROWS];
-  for (int i = MENU_DEX; i < MENU_ROWS; i++) {
+  for (int i = MENU_EXPLORE; i < MENU_ROWS; i++) {
     menuRowLabel(i, lbls[i], sizeof(lbls[i]));
-    lp[i - MENU_DEX] = lbls[i]; lw[i - MENU_DEX] = MENU_W - 60;
+    lp[i - MENU_EXPLORE] = lbls[i]; lw[i - MENU_EXPLORE] = MENU_W - 60;
   }
   const UiFont &rowFont = uiFitAll(UIF_SMALL, lp, lw, BTN_N);   // one size for every button row
-  for (int i = MENU_DEX; i < MENU_ROWS; i++) {
+  for (int i = MENU_EXPLORE; i < MENU_ROWS; i++) {
     int y = MENU_ROW_Y(i);
     bool close = (i == MENU_CLOSE);
+    bool dimExplore = (i == MENU_EXPLORE && (pet.isEgg() || pet.sleeping || pet.ceremony != CER_NONE));
     gfx->fillRoundRect(MENU_X + 18, y, MENU_W - 36, MENU_ROW_H, 12,
-                       close ? UI_TRACK_TEXT : UI_BG_DAY);
+                       (close || dimExplore) ? UI_TRACK_TEXT : UI_BG_DAY);
     gfx->drawRoundRect(MENU_X + 18, y, MENU_W - 36, MENU_ROW_H, 12, UI_INK);
-    uiText(rowFont, CX, uiMidY(rowFont, y, MENU_ROW_H), lbls[i], UI_INK, 1);
+    uiText(rowFont, CX, uiMidY(rowFont, y, MENU_ROW_H), lbls[i], dimExplore ? 0x8410 : UI_INK, 1);
   }
 }
 
@@ -7549,7 +8043,9 @@ void renderBox() {
   char head[32];
   snprintf(head, sizeof(head), T(S_BOX_FMT), party.boxCount(), BOX_SLOTS);
   uiTextFit(UIF_SMALL, CX, 54, head, UI_INK, 1, 260);
-  if (boxSwapFrom) {
+  if (wildBoxPick) {
+    uiTextFit(UIF_TINY, CX, 76, T(S_BOX_PICK_SWAP), UI_BAR_BAD, 1, 320);
+  } else if (boxSwapFrom) {
     const PartyMon &p = party.slots[boxSwapFrom - 1];
     char sub[40];
     snprintf(sub, sizeof(sub), T(S_BOX_SWAP),
@@ -7577,6 +8073,9 @@ void renderBox() {
     char l[16];
     snprintf(l, sizeof(l), "Lv.%u%s", (unsigned)m.level, m.shiny ? " *" : "");
     uiText(UIF_TINY, x + 56, y + 52, l, m.shiny ? UI_BAR_WARN : UI_INK, 0);
+    if (m.isWildUntrained()) {
+      uiTextFit(UIF_TINY, x + PARTY_CELL_W - 6, y + 52, T(S_WILD_TAG), UI_BAR_OK, 2, 54);
+    }
   }
   // A page number, not a dot row: 20 dots at 26 px do not fit the round panel.
   char pg[12];
@@ -7591,7 +8090,21 @@ void boxTap(int16_t x, int16_t y) {
   // The sheet is checked first and is modal in the same way the party's is.
   if (boxDetail) {
     if (releaseConfirm) { monSheetConfirmTap(x, y, true); return; }
-    if (monSheetBtn(x, y, true)) {          // TO PARTY
+    if (monSheetBtn(x, y, true)) {          // RAISE (if wild untrained) or TO PARTY
+      const PartyMon &bm = party.box[boxDetail - 1];
+      if (bm.isWildUntrained()) {
+        if (!pet.isEgg() || pet.awaitingStarter()) { sfxPlay(SFX_DENY); return; }
+        if (pet.raiseFromBox(bm)) {
+          party.boxReleaseAt(boxDetail - 1);
+          boxDetail = 0;
+          boxOpen = false;
+          partyOpen = false;
+          audioCry(pet.speciesId);
+        } else {
+          sfxPlay(SFX_DENY);
+        }
+        return;
+      }
       int free = party.firstFree();
       if (free < 0) { sfxPlay(SFX_DENY); return; }
       party.swapPartyBox((uint8_t)free, boxDetail - 1);
@@ -7616,6 +8129,14 @@ void boxTap(int16_t x, int16_t y) {
     int cx0 = PARTY_GRID_X + (i % 2) * (PARTY_CELL_W + 10);
     int cy0 = 88 + (i / 2) * (PARTY_CELL_H + 8);
     if (x < cx0 || x > cx0 + PARTY_CELL_W || y < cy0 || y > cy0 + PARTY_CELL_H) continue;
+    if (wildBoxPick) {           // replacing a Box slot with a newly caught wild mon
+      party.boxReplaceAt(idx, wildPendingCatch);
+      wildBoxPick = false;
+      boxOpen = false;
+      partyOpen = false;
+      sfxPlay(SFX_MEDAL);
+      return;
+    }
     if (boxSwapFrom) {           // a party slot is waiting: complete the trade
       if (party.slots[boxSwapFrom - 1].empty() && party.box[idx].empty()) {
         sfxPlay(SFX_DENY);
@@ -7631,7 +8152,7 @@ void boxTap(int16_t x, int16_t y) {
     // lot to happen from one tap and left nowhere to put RELEASE; the sheet
     // offers TO PARTY explicitly and shows what you are about to move.
     if (party.box[idx].empty()) { sfxPlay(SFX_DENY); return; }
-    if (party.firstFree() < 0) {
+    if (party.firstFree() < 0 && !party.box[idx].isWildUntrained()) {
       boxSel = idx + 1;          // party is full: go choose who steps out
       boxOpen = false;
       sfxPlay(SFX_TAP);
@@ -7640,6 +8161,13 @@ void boxTap(int16_t x, int16_t y) {
     boxDetail = idx + 1;
     releaseConfirm = false;
     sfxPlay(SFX_TAP);
+    return;
+  }
+  if (wildBoxPick) {
+    wildBoxPick = false;
+    wildBoxFull = true;          // back to confirm dialog: never silently discard
+    boxOpen = false;
+    partyOpen = false;
     return;
   }
   boxOpen = false;               // anywhere else backs out
@@ -8561,6 +9089,13 @@ void drawHeartFloat(int hx, int hy) {
 const char *statusMsg() {
   if (pet.evolving()) return T(S_EVOLVING);
   if (bathUntil) return "Splish splash!";  // universal onomatopoeia
+  if (pet.showRetreatToast()) return T(S_FLED_HOME);
+  if (pet.showBallToast()) {
+    static char ballBuf[40];
+    snprintf(ballBuf, sizeof(ballBuf), T(S_BALL_GOT_FMT),
+             (unsigned)pet.ballToastQty, ballName(pet.ballToastType));
+    return ballBuf;
+  }
   if (pet.sleeping) return "";   // the Zs above its head say it
   if (pet.eating()) return T(S_EATING);
   if (pet.tuneToast()) {                  // a jukebox song has just unlocked
@@ -8651,4 +9186,306 @@ void drawMap(const char *const *map, int n, int x, int y, int s, bool silhouette
       gfx->fillRect(x + c * s, y + r * s, s, s, silhouette ? INK_K : spriteColor(ch));
     }
   }
+}
+
+// ---------- Interactive Biome Encounters, Explore & Poke Balls ----------
+
+const char *biomeName(uint8_t b) {
+  return T((StrId)(S_BIOME_0 + (b < BIOME_COUNT ? b : 0)));
+}
+
+const char *ballName(uint8_t b) {
+  return T((StrId)(S_BALL_POKE + (b < BALL_COUNT ? b : 0)));
+}
+
+// Crisp mini Poke / Great / Ultra / Master Ball icon at (cx, cy) with radius r.
+void drawMiniBall(int cx, int cy, int r, uint8_t type) {
+  uint16_t topCol = C565(0xe0, 0x35, 0x30);   // Poke Ball red
+  if (type == BALL_GREAT) topCol = C565(0x30, 0x70, 0xd8);
+  else if (type == BALL_ULTRA) topCol = C565(0x38, 0x3a, 0x42);
+  else if (type == BALL_MASTER) topCol = C565(0x7c, 0x3a, 0xb8);
+
+  // Full white disc then paint upper hemisphere with topCol
+  gfx->fillCircle(cx, cy, r, UI_WHITE);
+  for (int dy = -r; dy < 0; dy++) {
+    int dx = (int)sqrtf((float)(r * r - dy * dy));
+    gfx->drawFastHLine(cx - dx, cy + dy, dx * 2 + 1, topCol);
+  }
+  // Accent details per ball tier
+  if (type == BALL_GREAT && r >= 7) {
+    gfx->fillRect(cx - r + 2, cy - r / 2 - 1, 3, 4, C565(0xe8, 0x35, 0x35));
+    gfx->fillRect(cx + r - 4, cy - r / 2 - 1, 3, 4, C565(0xe8, 0x35, 0x35));
+  } else if (type == BALL_ULTRA && r >= 7) {
+    gfx->fillRect(cx - r / 2, cy - r + 2, r, 3, 0xFEA0);
+  } else if (type == BALL_MASTER && r >= 7) {
+    gfx->fillCircle(cx - r / 2, cy - r / 2, 2, C565(0xf0, 0x58, 0xa8));
+    gfx->fillCircle(cx + r / 2, cy - r / 2, 2, C565(0xf0, 0x58, 0xa8));
+  }
+  // Equator band, outer outline, and center button
+  gfx->drawFastHLine(cx - r, cy, r * 2 + 1, UI_INK);
+  if (r >= 9) gfx->drawFastHLine(cx - r, cy - 1, r * 2 + 1, UI_INK);
+  gfx->drawCircle(cx, cy, r, UI_INK);
+  int br = r >= 10 ? 4 : 3;
+  gfx->fillCircle(cx, cy, br, UI_WHITE);
+  gfx->drawCircle(cx, cy, br, UI_INK);
+}
+
+void unloadBiomeResidents() {
+  if (gBeachMon.loaded || gBeachTried || gBeachBird.loaded || gBeachBirdTried) {
+    gBeachMon.unload(); gBeachTried = false;
+    gBeachBird.unload(); gBeachBirdTried = false;
+  }
+  if (gGhostMon.loaded || gGhostDex) { gGhostMon.unload(); gGhostDex = 0; }
+  if (gMtnFly.loaded || gMtnWalk.loaded || gMtnDay != -1) {
+    gMtnFly.unload(); gMtnWalk.unload(); gMtnDay = -1;
+  }
+  if (gMeadowFly.loaded || gMeadowWalk.loaded || gMeadowFlyDex || gMeadowWalkTried) {
+    gMeadowFly.unload(); gMeadowWalk.unload(); gMeadowFlyDex = 0; gMeadowWalkTried = false;
+  }
+  if (gSnowMon.loaded || gSnowMonDex) { gSnowMon.unload(); gSnowMonDex = 0; }
+  if (gVolcanoMon.loaded || gVolcanoTried) { gVolcanoMon.unload(); gVolcanoTried = false; }
+  if (gForestBee.loaded || gForestBug.loaded || gForestBat.loaded || gForestTried || gForestBatTried) {
+    gForestBee.unload(); gForestBug.unload(); gForestBat.unload();
+    gForestTried = gForestBatTried = false;
+  }
+}
+
+void ensureWildMon() {
+  bool active = !battleOpen && pet.wildActive(rtcEpoch());
+  if (!active) {
+    gWildSuppressResidents = false;
+    if (gWildMon.loaded || gWildLoadedDex) {
+      gWildMon.unload();
+      gWildLoadedDex = 0;
+      gWildLoadedShiny = false;
+    }
+    return;
+  }
+  // Evict passive biome residents BEFORE loading the wild PMD buffer so PSRAM
+  // peak never grows.
+  gWildSuppressResidents = true;
+  unloadBiomeResidents();
+  if (gWildLoadedDex != pet.wildDex || gWildLoadedShiny != pet.wildShiny) {
+    gWildMon.unload();
+    gWildLoadedDex = pet.wildDex;
+    gWildLoadedShiny = pet.wildShiny;
+    gWildMon.load(pet.wildDex, pet.wildShiny);
+  }
+}
+
+void drawWildEncounter(uint32_t now) {
+  if (!pet.wildActive(rtcEpoch())) return;
+  const int wx = 352, wy = 236;
+  // Subtle biome-tinted mid-ground shadow
+  uint8_t wb = sceneBiome();
+  uint16_t shCol = lerp565(BIOME_SOIL[wb < BIOME_COUNT ? wb : 0],
+                           gNight ? C565(0x06, 0x0a, 0x16) : UI_INK, 5, 16);
+  gfx->fillRoundRect(wx - 22, wy - 5, 44, 10, 5, shCol);
+  if (gWildMon.loaded) {
+    drawPmdActZ(gWildMon, PMD_IDLE, wx, wy, now, true, false, 1, 180, 255);
+  } else {
+    const uint8_t *th = thumbs.get(pet.wildDex);
+    if (th) drawThumb(th, wx - 32, wy - 56, 2, false);
+  }
+  // Alert bubble above head (bobbing gently)
+  int bob = (int)(sinf(now / 260.0f) * 3.0f);
+  int bx = wx, by = wy - 70 + bob;
+  uint16_t bFill = pet.wildShiny ? 0xFFE0 : UI_WHITE;
+  uint16_t bBorder = pet.wildShiny ? UI_BAR_WARN : UI_BAR_BAD;
+  gfx->fillRoundRect(bx - 13, by - 13, 26, 24, 7, bFill);
+  gfx->drawRoundRect(bx - 13, by - 13, 26, 24, 7, bBorder);
+  gfx->fillTriangle(bx - 4, by + 11, bx + 4, by + 11, bx, by + 17, bBorder);
+  uiText(UIF_SMALL, bx, by + 5, pet.wildShiny ? "*!" : "!", UI_BAR_BAD, 1);
+
+  // Shiny wild Pokemon: subtle repeating 4-point star sparkle animation
+  if (pet.wildShiny) {
+    uint32_t phase = (now / 180) % 12;
+    static const int8_t SP[4][2] = { { -28, -42 }, { 26, -34 }, { -22, -10 }, { 28, -14 } };
+    for (int i = 0; i < 4; i++) {
+      uint32_t age = (phase + i * 3) % 12;
+      if (age >= 5) continue;
+      int r = (age == 2) ? 6 : (age == 1 || age == 3) ? 4 : 2;
+      int sx = wx + SP[i][0], sy = wy + SP[i][1];
+      uint16_t col = (age == 2) ? UI_WHITE : 0xFFE0;
+      gfx->drawFastHLine(sx - r, sy, r * 2 + 1, col);
+      gfx->drawFastVLine(sx, sy - r, r * 2 + 1, col);
+    }
+  }
+}
+
+void drawAwayIndicator(uint32_t now) {
+  if (!pet.isAway() || pet.isEgg() || pet.ceremony != CER_NONE) return;
+  uint8_t aff = pet.currentAffinity();
+  bool hostile = (aff == AFF_HOSTILE);
+  bool spooked = hostile && (pet.activeBiome() == BIOME_GRAVEYARD);
+  int x = 48, y = 114, w = 122, h = 24;
+  uint16_t bg = hostile ? C565(0xc8, 0x38, 0x30)
+                : (aff == AFF_NATIVE) ? UI_BAR_OK : C565(0x3a, 0x76, 0x92);
+  bool pulse = hostile && ((now / 500) % 2 == 0);
+  gfx->fillRoundRect(x, y, w, h, 10, bg);
+  gfx->drawRoundRect(x, y, w, h, 10, pulse ? 0xFFE0 : UI_WHITE);
+  // Small compass diamond icon on the left
+  int cx = x + 13, cy = y + h / 2;
+  gfx->fillTriangle(cx, cy - 6, cx + 5, cy, cx - 5, cy, 0xFFE0);
+  gfx->fillTriangle(cx, cy + 6, cx + 5, cy, cx - 5, cy, UI_WHITE);
+  const char *lbl = spooked ? T(S_AFF_SPOOKED) : biomeName(pet.activeBiome());
+  uiTextFit(UIF_TINY, x + 22 + (w - 26) / 2, y + 17, lbl, UI_WHITE, 1, w - 28);
+}
+
+void drawHostileCue(uint32_t now) {
+  if (!pet.isAway() || pet.currentAffinity() != AFF_HOSTILE || pet.isEgg() || pet.ceremony != CER_NONE)
+    return;
+  // Periodic uneasy sweatdrop / shiver cue every 2.4s near the pet's head
+  uint32_t mod = now % 2400;
+  if (mod > 900) return;
+  int px = pmd.loaded ? (int)beh.x : CX;
+  int dy = (int)(mod * 14 / 900);
+  int sx = px - 36, sy = PET_GROUND - 118 + dy;
+  // Blue sweatdrop with crisp outline so it reads against snow or dark skies
+  gfx->fillCircle(sx, sy + 5, 5, UI_INK);
+  gfx->fillTriangle(sx, sy - 4, sx - 5, sy + 4, sx + 5, sy + 4, UI_INK);
+  gfx->fillCircle(sx, sy + 5, 4, C565(0x48, 0xb8, 0xff));
+  gfx->fillTriangle(sx, sy - 2, sx - 4, sy + 4, sx + 4, sy + 4, C565(0x48, 0xb8, 0xff));
+  gfx->drawPixel(sx - 1, sy + 4, UI_WHITE);
+  // Small shiver zigzag on the opposite side
+  int zx = px + 36, zy = PET_GROUND - 106;
+  uint16_t zc = (pet.activeBiome() == BIOME_GRAVEYARD) ? C565(0x90, 0x48, 0xd8) : UI_BAR_BAD;
+  gfx->drawLine(zx, zy, zx + 5, zy + 5, zc);
+  gfx->drawLine(zx + 1, zy, zx + 6, zy + 5, zc);
+  gfx->drawLine(zx + 5, zy + 5, zx, zy + 10, zc);
+  gfx->drawLine(zx + 6, zy + 5, zx + 1, zy + 10, zc);
+  gfx->drawLine(zx, zy + 10, zx + 5, zy + 15, zc);
+  gfx->drawLine(zx + 1, zy + 10, zx + 6, zy + 15, zc);
+}
+
+// Explore screen geometry (2 columns x 4 rows: 7 biomes + Return Home / ENE info)
+#define EXP_X0 67
+#define EXP_W 160
+#define EXP_GAP 12
+#define EXP_Y0 96
+#define EXP_H 54
+#define EXP_YGAP 8
+#define EXP_CELL_X(i) (EXP_X0 + ((i) % 2) * (EXP_W + EXP_GAP))
+#define EXP_CELL_Y(i) (EXP_Y0 + ((i) / 2) * (EXP_H + EXP_YGAP))
+
+void renderExplore() {
+  gfx->fillScreen(RGB565_BLACK);
+  gfx->fillCircle(CX, CY, 231, UI_BG_DAY);
+  uiTextFit(UIF_MID, CX, 56, T(S_EXPLORE), UI_INK, 1, 240);
+
+  char sub[40];
+  if (pet.travelLocked()) {
+    uiTextFit(UIF_TINY, CX, 80, T(S_NO_TRAVEL), UI_BAR_BAD, 1, 320);
+  } else {
+    snprintf(sub, sizeof(sub), T(S_RETREATS_FMT), (unsigned)pet.retreatCount);
+    uiTextFit(UIF_TINY, CX, 80, sub, pet.retreatCount ? UI_BAR_WARN : UI_TRACK_TEXT, 1, 300);
+  }
+
+  uint8_t curB = pet.activeBiome();
+  uint8_t homeB = pet.homeBiome();
+
+  for (uint8_t b = 0; b < BIOME_COUNT; b++) {
+    int x = EXP_CELL_X(b), y = EXP_CELL_Y(b);
+    bool isHome = (b == homeB);
+    bool isHere = (b == curB);
+    bool locked = pet.travelLocked() && !isHome;
+    uint8_t aff = isHome ? AFF_NATIVE : biomeAffinity(pet.speciesId, b);
+
+    uint16_t bg = locked ? UI_TRACK_TEXT
+                  : isHere ? C565(0xe6, 0xf4, 0xe6) : UI_WHITE;
+    gfx->fillRoundRect(x, y, EXP_W, EXP_H, 10, bg);
+    gfx->drawRoundRect(x, y, EXP_W, EXP_H, 10, isHere ? UI_BAR_OK : UI_INK);
+    if (isHere) gfx->drawRoundRect(x + 1, y + 1, EXP_W - 2, EXP_H - 2, 9, UI_BAR_OK);
+
+    // Biome soil colour swatch on the left edge
+    gfx->fillRoundRect(x + 6, y + 8, 10, EXP_H - 16, 4, BIOME_SOIL[b]);
+    gfx->drawRoundRect(x + 6, y + 8, 10, EXP_H - 16, 4, UI_INK);
+
+    uint16_t fg = locked ? 0x8410 : UI_INK;
+    uiTextFit(UIF_SMALL, x + 22, y + 23, biomeName(b), fg, 0, EXP_W - 28);
+
+    // Affinity / Home badge on the lower half of the cell
+    const char *tag = isHome ? T(S_HOME_TAG)
+                      : (aff == AFF_NATIVE) ? T(S_AFF_NATIVE)
+                      : (aff == AFF_NEUTRAL) ? T(S_AFF_NEUTRAL)
+                      : (b == BIOME_GRAVEYARD) ? T(S_AFF_SPOOKED) : T(S_AFF_HOSTILE);
+    uint16_t tCol = locked ? 0x8410
+                    : (isHome || aff == AFF_NATIVE) ? UI_BAR_OK
+                    : (aff == AFF_NEUTRAL) ? C565(0x3a, 0x76, 0x92) : UI_BAR_BAD;
+    uiTextFit(UIF_TINY, x + 22, y + 44, tag, tCol, 0, EXP_W - 76);
+    if (!isHere && !isHome && !locked) {
+      uiText(UIF_TINY, x + EXP_W - 8, y + 44, "-10E", UI_TRACK_TEXT, 2);
+    }
+  }
+
+  // Slot 7 (bottom-right): RETURN HOME button when away, or ENE status when home
+  int rx = EXP_CELL_X(7), ry = EXP_CELL_Y(7);
+  if (pet.isAway()) {
+    gfx->fillRoundRect(rx, ry, EXP_W, EXP_H, 10, UI_BAR_OK);
+    gfx->drawRoundRect(rx, ry, EXP_W, EXP_H, 10, UI_INK);
+    uiTextFit(UIF_SMALL, rx + EXP_W / 2, ry + EXP_H / 2 + 7, T(S_RETURN_HOME), UI_BG_DAY, 1, EXP_W - 12);
+  } else {
+    gfx->fillRoundRect(rx, ry, EXP_W, EXP_H, 10, UI_TRACK_TEXT);
+    gfx->drawRoundRect(rx, ry, EXP_W, EXP_H, 10, UI_INK);
+    char en[24];
+    snprintf(en, sizeof(en), "%s %u/100", T(S_BAR_ENE), (unsigned)pet.energy);
+    uiTextFit(UIF_SMALL, rx + EXP_W / 2, ry + EXP_H / 2 + 7, en, UI_INK, 1, EXP_W - 12);
+  }
+
+  if (exploreMsgUntil && millis() < exploreMsgUntil) {
+    uiTextFit(UIF_TINY, CX, 372, T(exploreMsgId), UI_BAR_BAD, 1, 300);
+  }
+  uiText(UIF_SMALL, CX, 412, T(S_BACK), UI_TRACK_TEXT, 1);
+  gfx->flush();
+}
+
+void exploreTap(int16_t x, int16_t y) {
+  // Check RETURN HOME slot 7
+  if (pet.isAway()) {
+    int rx = EXP_CELL_X(7), ry = EXP_CELL_Y(7);
+    if (x >= rx && x <= rx + EXP_W && y >= ry && y <= ry + EXP_H) {
+      pet.returnHome(rtcEpoch());
+      exploreOpen = false;
+      sfxPlay(SFX_TAP);
+      return;
+    }
+  }
+  // Check the 7 biome cells
+  for (uint8_t b = 0; b < BIOME_COUNT; b++) {
+    int cx0 = EXP_CELL_X(b), cy0 = EXP_CELL_Y(b);
+    if (x < cx0 || x > cx0 + EXP_W || y < cy0 || y > cy0 + EXP_H) continue;
+    if (b == pet.activeBiome()) {
+      exploreOpen = false;
+      sfxPlay(SFX_TAP);
+      return;
+    }
+    if (b == pet.homeBiome()) {
+      pet.returnHome(rtcEpoch());
+      exploreOpen = false;
+      sfxPlay(SFX_TAP);
+      return;
+    }
+    if (pet.travelLocked()) {
+      exploreMsgId = S_NO_TRAVEL;
+      exploreMsgUntil = millis() + 2500;
+      sfxPlay(SFX_DENY);
+      return;
+    }
+    if (pet.energy < 10) {
+      exploreMsgId = S_LOW_ENE;
+      exploreMsgUntil = millis() + 2500;
+      sfxPlay(SFX_DENY);
+      return;
+    }
+    if (pet.travelToBiome(b, rtcEpoch())) {
+      exploreOpen = false;
+      sfxPlay(SFX_TAP);
+    } else {
+      sfxPlay(SFX_DENY);
+    }
+    return;
+  }
+  // Tap outside cells backs out
+  exploreOpen = false;
+  sfxPlay(SFX_TAP);
 }

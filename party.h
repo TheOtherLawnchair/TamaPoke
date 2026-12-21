@@ -20,12 +20,16 @@
 #define BOX_SLOTS 120
 #define MOVE_SLOTS 4    // the same four every trainer gets in the real games
 
-// A retired pet. Its level is frozen at the moment it joined; it does not keep
-// ageing, and nothing about it can be trained any further.
+// Bit 15 of PartyMon::medals marks a wild-caught base form that has never been
+// raised (0 training, Lv.1). Living in the unused high bit keeps sizeof(PartyMon)
+// at 30 bytes so existing party/box NVS blobs migrate with zero stride changes.
+#define MON_FLAG_WILD_UNTRAINED 0x8000u
+
+// A retired pet (or an untrained wild catch waiting in the box).
 struct PartyMon {
   int16_t dex = 0;      // Pokedex number, 0 = empty slot
-  uint16_t level = 1;   // frozen at the moment it was banked
-  uint16_t medals = 0;  // what it earned in life
+  uint16_t level = 1;   // frozen at the moment it was banked (1 for wild catch)
+  uint16_t medals = 0;  // bits 0..7 = medals earned; bit 15 = MON_FLAG_WILD_UNTRAINED
   uint8_t ivAtk = 0, ivDef = 0, ivSpe = 0, ivHp = 0;
   uint8_t trAtk = 0, trDef = 0, trSpe = 0;
   uint8_t shiny = 0;
@@ -37,6 +41,7 @@ struct PartyMon {
   uint8_t moves[MOVE_SLOTS] = { 0, 0, 0, 0 };
 
   bool empty() const { return dex < 1; }
+  bool isWildUntrained() const { return !empty() && (medals & MON_FLAG_WILD_UNTRAINED) != 0; }
 };
 
 class Party {
@@ -55,8 +60,10 @@ public:
   uint8_t boxCount() const;
   int boxFirstFree() const;
   bool boxAdd(const PartyMon &m);     // into the first free box slot
+  void boxReplaceAt(uint8_t i, const PartyMon &m);
   void boxReleaseAt(uint8_t i);
   void boxSave();
+  bool hasWildUntrainedInBox() const;
   // Swaps a party slot with a box slot. Either may be empty, so this doubles as
   // deposit and withdraw rather than needing three separate operations.
   void swapPartyBox(uint8_t partyIdx, uint8_t boxIdx);

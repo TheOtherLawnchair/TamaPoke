@@ -190,7 +190,11 @@ void render();
 extern Arduino_Canvas *gfx;
 extern Pet pet;
 extern uint8_t settingsPage;
-extern bool cardOpen, galleryOpen, clockOpen, kbOpen, menuOpen, partyOpen, partyPick, trainOpen, movePickOpen;
+extern bool cardOpen, galleryOpen, clockOpen, kbOpen, menuOpen, partyOpen, partyPick, trainOpen, movePickOpen, exploreOpen;
+extern uint8_t btlMenu, btlMsgCount;
+void startWildBattle();
+void ensureWildMon();
+uint32_t rtcEpoch();
 extern uint8_t cardPage;
 
 #define PANEL 466
@@ -435,6 +439,33 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
     pet.relearnFromLevel();
     pet.lastLearnLevel = 0;
     pet.checkLearnGates();
+  }
+  else if (!strcmp(screen, "wild")) {
+    uint32_t ep = rtcEpoch();
+    pet.energy = 80;
+    pet.travelToBiome(BIOME_SNOW, ep);            // Charizard in Snow = Hostile away
+    pet.forceWildSpawn(393, 1, ep);               // Shiny Piplup wild encounter
+    ensureWildMon();
+  }
+  else if (!strcmp(screen, "explore")) {
+    uint32_t ep = rtcEpoch();
+    pet.energy = 80;
+    pet.retreatCount = 1;
+    pet.travelToBiome(BIOME_BEACH, ep);
+    exploreOpen = true;
+  }
+  else if (!strcmp(screen, "wildbattle") || !strcmp(screen, "wildball")) {
+    uint32_t ep = rtcEpoch();
+    pet.energy = 80;
+    pet.setBalls(12, 6, 3, 1);
+    pet.forceWildSpawn(133, 0, ep);               // Wild Eevee (base form)
+    startWildBattle();
+    btlMsgCount = 0;
+    btlMenu = !strcmp(screen, "wildball") ? 4 : 0;
+  }
+  else if (!strcmp(screen, "wildregions")) {
+    clockOpen = true;
+    settingsPage = 4;  // SET_WILD
   }
   else if (!strcmp(screen, "party") || !strcmp(screen, "partyfull")) {
     partyOpen = true;

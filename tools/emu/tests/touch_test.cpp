@@ -170,14 +170,14 @@ int main(int argc, char **argv) {
 
   click(233, 28);                        // top hamburger icon opens the menu
   if (!menuOpen) { printf("FAIL: hamburger icon did not open the menu\n"); return 1; }
-  click(233, 95 + 16 + 22);              // menu row 0 == battery status (non-clickable)
+  click(233, 75 + 16 + 22);              // menu row 0 == battery status (non-clickable)
   if (!menuOpen || cardOpen) {
     printf("FAIL: battery status row -> menuOpen=%d cardOpen=%d (want 1,0)\n",
            (int)menuOpen, (int)cardOpen);
     return 1;
   }
   printf("PASS: hamburger icon opens menu and row 0 battery status is non-clickable\n");
-  click(233, 95 + 16 + 4 * 50 + 22);     // CLOSE row (row 4)
+  click(233, 75 + 16 + 5 * 50 + 22);     // CLOSE row (row 5)
   if (menuOpen) { printf("FAIL: CLOSE row did not close the menu\n"); return 1; }
 
   // ---- moves card page -> picker -> slot actually changes, with no duplicates
