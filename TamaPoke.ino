@@ -39,7 +39,7 @@
 
 // Version del firmware. Subir este numero en cada release (y manifest.json para
 // el instalador web). Se muestra en la pantalla de ajustes y por serie al arrancar.
-#define FW_VERSION "3.37"
+#define FW_VERSION "3.38"
 #define PET_CRY_GAP_MS 6000  // minimum time between cries from petting
 
 Arduino_DataBus *bus = new Arduino_ESP32QSPI(
@@ -310,7 +310,6 @@ void jukeSwipe(int dir);
 void renderExplore();
 void exploreTap(int16_t x, int16_t y);
 uint8_t pickResolvedLead();
-uint8_t computeTargetBrightness(uint32_t now);
 void startWildBattle();
 void drawMiniBall(int cx, int cy, int r, uint8_t type);
 void unloadBiomeResidents();
@@ -734,8 +733,6 @@ static bool starterRegionDone = false;
 volatile bool gTouchIrq = false;
 void IRAM_ATTR touchIsr() { gTouchIrq = true; }
 uint32_t lastRender = 0;
-bool uiDirty = true;         // static screens flush on input/state changes instead of hammering QSPI
-uint8_t gPanelBright = 255;  // last brightness sent to CO5300 (synced with setup)
 // AMOLED protection: dimmed on inactivity
 uint32_t lastInteract = 0;
 uint8_t dimStage = 0;        // 0 despierto, 1 atenuado (90s), 2 casi apagado (5min)
@@ -797,9 +794,9 @@ void setup() {
   // stays OFF and the screen looks black even though the rest of the board works.
   pmuEnablePanel();
 
-  // QSPI at 80 MHz (~27 ms per full-frame flush, vs ~56 ms at 40 MHz): halves
-  // AMOLED 60 Hz scanout tearing during fast vertical motion (Speed minigame).
-  if (!gfx->begin(80000000)) Serial.println("gfx->begin() fallo");
+  // QSPI at 40 MHz: Waveshare's tested stable clock for the CO5300 panel
+  // (80 MHz overclocks past CO5300's 50 MHz spec and causes black flashes).
+  if (!gfx->begin(40000000)) Serial.println("gfx->begin() fallo");
   {
     Preferences bp;
     bp.begin("tamapoke", true);
@@ -807,8 +804,7 @@ void setup() {
     bp.end();
     if (gBright < 1 || gBright > 10) gBright = 7;
   }
-  gPanelBright = (uint8_t)(gBright * 255 / 10);
-  panel->setBrightness(gPanelBright);
+  panel->setBrightness(gBright * 255 / 10);
 
   const int bootReason = (int)esp_reset_reason();
   const bool crashed = (bootReason == ESP_RST_PANIC || bootReason == ESP_RST_INT_WDT ||
@@ -927,7 +923,6 @@ void loop() {
   if (sdArtDirty) {
     sdArtDirty = false;
     sdScanRegionArt(false);
-    uiDirty = true;
   }
 
   // A farewell or release just finished: the creature is waiting for a slot.
@@ -946,7 +941,6 @@ void loop() {
       partyOpen = true;
       menuOpen = false;
     }
-    uiDirty = true;
   }
 
   // short press of PWR: screen on/off
@@ -960,18 +954,11 @@ void loop() {
         lastInteract = now;
         pet.onScreenWake(rtcEpoch());
         ensureWildMon();
-        uiDirty = true;
       }
     }
   }
 
-  // Dim/blank immediately before rendering; defer brightening until AFTER the
-  // fresh frame is flushed so CO5300 never brightens onto a stale/blank buffer.
-  uint8_t wantBright = computeTargetBrightness(now);
-  if (wantBright < gPanelBright) {
-    gPanelBright = wantBright;
-    panel->setBrightness(gPanelBright);
-  }
+  updateBrightness(now);
 
   // The jukebox stops for bed and for a dark screen: a song looping in a pocket
   // is a flat battery. Nothing else stops it -- leaving the jukebox screen does
@@ -1004,45 +991,16 @@ void loop() {
                   ESP.getFreeHeap(), ESP.getMinFreeHeap());
   }
 
-  // Frame cadence:
-  // - Never flush while screenOff (saves QSPI traffic & power).
-  // - Animated screens (home, minigames, battle, LAN, menu over home, gallery detail):
-  //   stamp lastRender AFTER render() with a 75 ms (minigames) / 100 ms (normal)
-  //   post-flush quiet gap so CO5300 QSPI writes never collide (40-65 ms causes
-  //   black flashes).
-  // - Static screens (party, box, card, settings, explore, gyms, pick, player,
-  //   jukebox, train, movepick, keyboard, starter, learn): flush immediately on
-  //   touch/state change (uiDirty) plus a gentle 1 s safety refresh, eliminating
-  //   redundant 434 KB QSPI flushes while reading menus.
-  if (!screenOff) {
-    static uint8_t lastDrawnScreen = 0xFF;
-    uint8_t scr = uiCurrentScreen();
-    if (scr != lastDrawnScreen) uiDirty = true;
-    bool anim = (scr == SCR_MAIN || scr == SCR_GAME || scr == SCR_BATTLE ||
-                 scr == SCR_WIN || scr == SCR_LAN || scr == SCR_MENU ||
-                 (galleryOpen && galleryDetail != 0) ||
-                 (exploreOpen && exploreMsgUntil != 0));
-    bool wakingBright = (wantBright > gPanelBright);
-    uint32_t elapsed = now - lastRender;
-    bool due = wakingBright
-               || (anim ? (elapsed >= (uint32_t)((gameOpen || sackOpen || spdOpen) ? 75 : 100))
-                        : ((uiDirty && elapsed >= 50) || elapsed >= 1000));
-    if (due) {
-      render();
-      lastRender = millis();
-      lastDrawnScreen = scr;
-      uiDirty = false;
-      if (wakingBright) {
-        delay(2);   // let CO5300 finish latching RAMWR before register 0x51
-        gPanelBright = wantBright;
-        panel->setBrightness(gPanelBright);
-      }
-    }
+  // 85 ms in minigames / 100 ms elsewhere, stamped AFTER render() so 40 MHz
+  // QSPI flushes always get a full quiet gap (40-65 ms caused black flashes).
+  if (now - lastRender >= (uint32_t)((gameOpen || sackOpen || spdOpen) ? 85 : 100)) {
+    render();
+    lastRender = millis();
   }
 }
 
-// Target panel brightness according to sleep + inactivity (AMOLED protection).
-uint8_t computeTargetBrightness(uint32_t now) {
+// brightness according to sleep + inactivity (AMOLED protection)
+void updateBrightness(uint32_t now) {
   // visible events wake the screen by themselves
   if (pet.evolving() || pet.ceremony || pet.eating() || pet.showHeart()) {
     lastInteract = now;
@@ -1056,7 +1014,11 @@ uint8_t computeTargetBrightness(uint32_t now) {
   if (dimStage == 1) target = pet.sleeping ? 10 : (base < 60 ? base : 60);
   else if (dimStage == 2) target = 8;
   if (screenOff) target = 0;
-  return target;
+  static uint8_t current = 255;
+  if (target != current) {
+    current = target;
+    panel->setBrightness(target);
+  }
 }
 
 // ---------- serial console (SD provisioning + debugging) ----------
@@ -1070,7 +1032,6 @@ void handleSerial() {
   String line = Serial.readStringUntil('\n');
   line.trim();
   if (line.length() == 0) return;
-  uiDirty = true;
   if (sdSerialCommand(line)) return;
 
   if (line == "HATCH") {
@@ -1488,7 +1449,6 @@ void handleTouch() {
   gTouchIrq = false;
   int16_t x, y;
   bool pressed = touch.getPoint(&x, &y, 1) > 0;
-  if (pressed || wasPressed) uiDirty = true;
 
   // punching bag: every touch counts instantly (rapid mashing)
   if (sackOpen) {
@@ -6386,7 +6346,7 @@ void renderBattle() {
       // Animation finished: resolve capture or break-out
       btlBallAnim = 0;
       if (btlBallSuccess) {
-        PartyMon caughtMon = pet.makeWildCaughtMon(btlFoe.dex, btlFoe.shiny, false);
+        PartyMon caughtMon = pet.makeWildCaughtMon(btlFoe.dex, btlFoe.shiny);
         pet.clearWildSpawn(rtcEpoch());
         btlOver = true;
         btlWon = true;

@@ -578,7 +578,7 @@ public:
   bool forceWildSpawn(int16_t dex, int8_t shinyOverride, uint32_t nowEpoch);
 
   // Catching, wild KO rewards, and Box-to-Active raising
-  PartyMon makeWildCaughtMon(int16_t dex, bool isShiny, bool doSave = true);
+  PartyMon makeWildCaughtMon(int16_t dex, bool isShiny);
   bool raiseFromBox(const PartyMon &m);
   uint8_t wildKoReward(int16_t foeDex, uint8_t &which, bool &gotBall);
   void registerWildSpecies(int16_t dex, bool isShiny);
