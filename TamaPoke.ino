@@ -39,7 +39,7 @@
 
 // Version del firmware. Subir este numero en cada release (y manifest.json para
 // el instalador web). Se muestra en la pantalla de ajustes y por serie al arrancar.
-#define FW_VERSION "3.36"
+#define FW_VERSION "3.37"
 #define PET_CRY_GAP_MS 6000  // minimum time between cries from petting
 
 Arduino_DataBus *bus = new Arduino_ESP32QSPI(
@@ -310,6 +310,7 @@ void jukeSwipe(int dir);
 void renderExplore();
 void exploreTap(int16_t x, int16_t y);
 uint8_t pickResolvedLead();
+uint8_t computeTargetBrightness(uint32_t now);
 void startWildBattle();
 void drawMiniBall(int cx, int cy, int r, uint8_t type);
 void unloadBiomeResidents();
@@ -733,6 +734,8 @@ static bool starterRegionDone = false;
 volatile bool gTouchIrq = false;
 void IRAM_ATTR touchIsr() { gTouchIrq = true; }
 uint32_t lastRender = 0;
+bool uiDirty = true;         // static screens flush on input/state changes instead of hammering QSPI
+uint8_t gPanelBright = 255;  // last brightness sent to CO5300 (synced with setup)
 // AMOLED protection: dimmed on inactivity
 uint32_t lastInteract = 0;
 uint8_t dimStage = 0;        // 0 despierto, 1 atenuado (90s), 2 casi apagado (5min)
@@ -794,10 +797,9 @@ void setup() {
   // stays OFF and the screen looks black even though the rest of the board works.
   pmuEnablePanel();
 
-  // QSPI at 40 MHz: Waveshare's tested stable clock for the CO5300 panel
-  // (80 MHz overclocks past CO5300's 50 MHz spec and causes intermittent black
-  // flashes on wake/brightness changes and menu transitions).
-  if (!gfx->begin(40000000)) Serial.println("gfx->begin() fallo");
+  // QSPI at 80 MHz (~27 ms per full-frame flush, vs ~56 ms at 40 MHz): halves
+  // AMOLED 60 Hz scanout tearing during fast vertical motion (Speed minigame).
+  if (!gfx->begin(80000000)) Serial.println("gfx->begin() fallo");
   {
     Preferences bp;
     bp.begin("tamapoke", true);
@@ -805,7 +807,8 @@ void setup() {
     bp.end();
     if (gBright < 1 || gBright > 10) gBright = 7;
   }
-  panel->setBrightness(gBright * 255 / 10);
+  gPanelBright = (uint8_t)(gBright * 255 / 10);
+  panel->setBrightness(gPanelBright);
 
   const int bootReason = (int)esp_reset_reason();
   const bool crashed = (bootReason == ESP_RST_PANIC || bootReason == ESP_RST_INT_WDT ||
@@ -905,9 +908,10 @@ void loop() {
   ensureMon();
 
   // Wild encounter RTC timer (silent 10-min active window & 30-90 min waits).
-  // Checked once per second (never unthrottled in loop) so I2C stays quiet.
+  // Checked once per second (never unthrottled in loop) so I2C stays quiet, and
+  // skipped during minigames/battles so SD sprite loads never stall gameplay.
   static uint32_t lastWildCheck = 0;
-  if (!battleOpen && now - lastWildCheck >= 1000) {
+  if (!battleOpen && !gameOpen && !sackOpen && !spdOpen && now - lastWildCheck >= 1000) {
     lastWildCheck = now;
     uint32_t ep = rtcEpoch();
     if (ep > 0) pet.updateWildSpawn(ep);
@@ -923,6 +927,7 @@ void loop() {
   if (sdArtDirty) {
     sdArtDirty = false;
     sdScanRegionArt(false);
+    uiDirty = true;
   }
 
   // A farewell or release just finished: the creature is waiting for a slot.
@@ -941,6 +946,7 @@ void loop() {
       partyOpen = true;
       menuOpen = false;
     }
+    uiDirty = true;
   }
 
   // short press of PWR: screen on/off
@@ -954,11 +960,18 @@ void loop() {
         lastInteract = now;
         pet.onScreenWake(rtcEpoch());
         ensureWildMon();
+        uiDirty = true;
       }
     }
   }
 
-  updateBrightness(now);
+  // Dim/blank immediately before rendering; defer brightening until AFTER the
+  // fresh frame is flushed so CO5300 never brightens onto a stale/blank buffer.
+  uint8_t wantBright = computeTargetBrightness(now);
+  if (wantBright < gPanelBright) {
+    gPanelBright = wantBright;
+    panel->setBrightness(gPanelBright);
+  }
 
   // The jukebox stops for bed and for a dark screen: a song looping in a pocket
   // is a flat battery. Nothing else stops it -- leaving the jukebox screen does
@@ -991,16 +1004,45 @@ void loop() {
                   ESP.getFreeHeap(), ESP.getMinFreeHeap());
   }
 
-  // Stamp lastRender AFTER render() with a 40/50 ms post-flush quiet gap so
-  // QSPI transfers at 40 MHz never bunch up while staying at a smooth ~10-12 fps.
-  if (now - lastRender >= (uint32_t)((gameOpen || sackOpen || spdOpen) ? 40 : 50)) {
-    render();
-    lastRender = millis();
+  // Frame cadence:
+  // - Never flush while screenOff (saves QSPI traffic & power).
+  // - Animated screens (home, minigames, battle, LAN, menu over home, gallery detail):
+  //   stamp lastRender AFTER render() with a 75 ms (minigames) / 100 ms (normal)
+  //   post-flush quiet gap so CO5300 QSPI writes never collide (40-65 ms causes
+  //   black flashes).
+  // - Static screens (party, box, card, settings, explore, gyms, pick, player,
+  //   jukebox, train, movepick, keyboard, starter, learn): flush immediately on
+  //   touch/state change (uiDirty) plus a gentle 1 s safety refresh, eliminating
+  //   redundant 434 KB QSPI flushes while reading menus.
+  if (!screenOff) {
+    static uint8_t lastDrawnScreen = 0xFF;
+    uint8_t scr = uiCurrentScreen();
+    if (scr != lastDrawnScreen) uiDirty = true;
+    bool anim = (scr == SCR_MAIN || scr == SCR_GAME || scr == SCR_BATTLE ||
+                 scr == SCR_WIN || scr == SCR_LAN || scr == SCR_MENU ||
+                 (galleryOpen && galleryDetail != 0) ||
+                 (exploreOpen && exploreMsgUntil != 0));
+    bool wakingBright = (wantBright > gPanelBright);
+    uint32_t elapsed = now - lastRender;
+    bool due = wakingBright
+               || (anim ? (elapsed >= (uint32_t)((gameOpen || sackOpen || spdOpen) ? 75 : 100))
+                        : ((uiDirty && elapsed >= 50) || elapsed >= 1000));
+    if (due) {
+      render();
+      lastRender = millis();
+      lastDrawnScreen = scr;
+      uiDirty = false;
+      if (wakingBright) {
+        delay(2);   // let CO5300 finish latching RAMWR before register 0x51
+        gPanelBright = wantBright;
+        panel->setBrightness(gPanelBright);
+      }
+    }
   }
 }
 
-// brightness according to sleep + inactivity (AMOLED protection)
-void updateBrightness(uint32_t now) {
+// Target panel brightness according to sleep + inactivity (AMOLED protection).
+uint8_t computeTargetBrightness(uint32_t now) {
   // visible events wake the screen by themselves
   if (pet.evolving() || pet.ceremony || pet.eating() || pet.showHeart()) {
     lastInteract = now;
@@ -1014,11 +1056,7 @@ void updateBrightness(uint32_t now) {
   if (dimStage == 1) target = pet.sleeping ? 10 : (base < 60 ? base : 60);
   else if (dimStage == 2) target = 8;
   if (screenOff) target = 0;
-  static uint8_t current = 255;
-  if (target != current) {
-    current = target;
-    panel->setBrightness(target);
-  }
+  return target;
 }
 
 // ---------- serial console (SD provisioning + debugging) ----------
@@ -1032,6 +1070,7 @@ void handleSerial() {
   String line = Serial.readStringUntil('\n');
   line.trim();
   if (line.length() == 0) return;
+  uiDirty = true;
   if (sdSerialCommand(line)) return;
 
   if (line == "HATCH") {
@@ -1449,6 +1488,7 @@ void handleTouch() {
   gTouchIrq = false;
   int16_t x, y;
   bool pressed = touch.getPoint(&x, &y, 1) > 0;
+  if (pressed || wasPressed) uiDirty = true;
 
   // punching bag: every touch counts instantly (rapid mashing)
   if (sackOpen) {
@@ -4534,6 +4574,15 @@ void renderSack() {
   bool night = sceneHour() < 6 || sceneHour() >= 20;
   uint16_t ink = night ? UI_INK_NIGHT : UI_INK;
 
+  // the 10 s are over: apply the training and draw the result immediately
+  // (no blank transition frame)
+  if (!sackOverUntil && now >= sackUntil) {
+    sackNewHi = (sackPts > pet.strHi);
+    sackGain = pet.trainStrength(sackPts);
+    sfxPlay(sackNewHi ? SFX_MEDAL : SFX_PLAY);
+    sackOverUntil = now + 3500;
+  }
+
   // result screen
   if (sackOverUntil) {
     if (now > sackOverUntil) { sackOpen = false; return; }
@@ -4550,16 +4599,6 @@ void renderSack() {
       snprintf(r, sizeof(r), T(S_RECORD_FMT), pet.strHi);
       uiText(UIF_SMALL, CX, 270, r, ink, 1);
     }
-    gfx->flush();
-    return;
-  }
-
-  // the 10 s are over: apply the training
-  if (now >= sackUntil) {
-    sackNewHi = (sackPts > pet.strHi);
-    sackGain = pet.trainStrength(sackPts);
-    sfxPlay(sackNewHi ? SFX_MEDAL : SFX_PLAY);
-    sackOverUntil = now + 3500;
     gfx->flush();
     return;
   }
@@ -4681,8 +4720,10 @@ void renderGame() {
   uint16_t ink = night ? UI_INK_NIGHT : UI_INK;
   uint32_t now = millis();
 
+  drawGameScene();
+  if (!gameOverUntil) stepGame(now);
+
   if (gameOverUntil) {
-    drawGameScene();
     if (now > gameOverUntil) {
       gameOpen = false;
       return;
@@ -4705,10 +4746,6 @@ void renderGame() {
     gfx->flush();
     return;
   }
-
-  drawGameScene();
-  stepGame(now);
-  if (gameOverUntil) { gfx->flush(); return; }
 
   uint16_t pathCol = night ? C565(0x5a, 0x66, 0x90) : C565(0xe8, 0x9a, 0x6a);
   uint16_t orbCol = C565(0xff, 0x6a, 0x3a);
@@ -6295,7 +6332,8 @@ void renderWin() {
 void renderBattle() {
   if (btlWinUntil) { renderWin(); return; }
   btlEaseBars();
-  gfx->fillRect(0, 0, 466, 30, RGB565_BLACK);
+  bool bNight = sceneHour() < 6 || sceneHour() >= 20;
+  gfx->fillRect(0, 0, 466, 30, bNight ? C565(0x0c, 0x12, 0x24) : C565(0x8f, 0xc8, 0xea));
   drawBattleBack();
   // the lower band stays flat so the move grid and the HP text keep their
   // contrast against it
@@ -6348,7 +6386,7 @@ void renderBattle() {
       // Animation finished: resolve capture or break-out
       btlBallAnim = 0;
       if (btlBallSuccess) {
-        PartyMon caughtMon = pet.makeWildCaughtMon(btlFoe.dex, btlFoe.shiny);
+        PartyMon caughtMon = pet.makeWildCaughtMon(btlFoe.dex, btlFoe.shiny, false);
         pet.clearWildSpawn(rtcEpoch());
         btlOver = true;
         btlWon = true;
@@ -7011,13 +7049,15 @@ void spdTap(int16_t x, int16_t y) {
 }
 
 static void spdDrawPet(int cx, int groundY, bool hurt, bool blink, uint32_t now) {
-  if (blink && ((now / 90) & 1)) return;       // blink while invulnerable
+  // Pulse silhouette at 180 ms during invulnerability instead of hiding the
+  // sprite every 90 ms (which aliased against ~100 ms frame cadence).
+  bool sil = blink && ((now / 180) & 1);
   if (pmd.loaded) {
     float dx = spdLaneX(spdLane) - spdPetX;
     uint8_t act = hurt && pmd.has(PMD_HURT) ? PMD_HURT
                 : dx > 6 ? PMD_WALKR : dx < -6 ? PMD_WALKL : PMD_IDLE;
     if (!pmd.has(act)) act = PMD_IDLE;
-    drawPmdAct(act, cx, groundY, now, true, false, 3);
+    drawPmdAct(act, cx, groundY, now, true, sil, 3);
   } else if (mon.loaded) {
     int sc = (mon.h * 2 > 130) ? 1 : 2;
     int w = mon.w * sc, h = mon.h * sc;
@@ -7029,7 +7069,7 @@ static void spdDrawPet(int cx, int groundY, bool hurt, bool blink, uint32_t now)
       for (int c = 0; c < mon.w; c++) {
         uint8_t idx = fr[r2 * mon.w + c];
         if (idx == 0xFF) continue;
-        gfx->fillRect(px + c * sc, py + r2 * sc, sc, sc, mon.pal[idx]);
+        gfx->fillRect(px + c * sc, py + r2 * sc, sc, sc, sil ? INK_K : mon.pal[idx]);
       }
   }
 }
@@ -7067,6 +7107,8 @@ void renderSpeed() {
   bool night = sceneHour() < 6 || sceneHour() >= 20;
   uint16_t ink = night ? UI_INK_NIGHT : UI_INK;
 
+  if (!spdOverUntil) spdStep(now);
+
   if (spdOverUntil) {
     if (now > spdOverUntil) { spdOpen = false; return; }
     char b[24];
@@ -7085,9 +7127,6 @@ void renderSpeed() {
     gfx->flush();
     return;
   }
-
-  spdStep(now);
-  if (spdOverUntil) { gfx->flush(); return; }
 
   // the track: three lanes, dashed dividers scrolling with the pace
   uint16_t road = night ? C565(0x16, 0x1c, 0x30) : C565(0xa9, 0xb4, 0xb0);

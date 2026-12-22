@@ -1391,7 +1391,11 @@ void Pet::setScreenOff(bool off) {
     sleepAuto = SLEEP_NONE;
   }
   applyAutoSleep();
-  save();
+  // Defer NVS flash write on wake so the first touch never stalls flash cache
+  // for both cores right before rendering the woken screen; still save eagerly
+  // when turning the screen off.
+  if (off) save();
+  else pendingSave = true;
 }
 
 void Pet::toggleLight() {
@@ -1854,7 +1858,7 @@ void Pet::onScreenWake(uint32_t nowEpoch) {
   if (wildActive(nowEpoch) && spawnEndEpoch > nowEpoch &&
       (spawnEndEpoch - nowEpoch) < WILD_GRACE_SEC) {
     spawnEndEpoch = nowEpoch + WILD_GRACE_SEC;
-    save();
+    pendingSave = true;
   }
 }
 
@@ -1936,7 +1940,7 @@ bool Pet::checkAwayRetreat() {
   return true;
 }
 
-PartyMon Pet::makeWildCaughtMon(int16_t dex, bool isShiny) {
+PartyMon Pet::makeWildCaughtMon(int16_t dex, bool isShiny, bool doSave) {
   PartyMon m;
   if (dex < 1 || dex > DEX_COUNT) return m;
   m.dex = dex;
@@ -1965,7 +1969,8 @@ PartyMon Pet::makeWildCaughtMon(int16_t dex, bool isShiny) {
   if (tmp.moveCount() == 0) tmp.relearnFromLevel();
   for (int i = 0; i < MOVE_SLOTS; i++) m.moves[i] = tmp.moves[i];
   registerWildSpecies(dex, isShiny);
-  save();
+  if (doSave) save();
+  else pendingSave = true;
   return m;
 }
 

@@ -190,11 +190,19 @@ static void audioTask(void *) {
   uint32_t at1 = 0, at2 = 0, clock = 0;
   uint8_t playing = MUS_NONE;
   bool ampOn = false;
+  // Keep the class-D speaker amp enabled briefly after an SFX ends so rapid
+  // cues (Speed minigame dodges, menu taps) do not power-cycle PA on every
+  // beep and bounce the shared AXP2101 / battery rail.
+  uint32_t ampOffAt = 0;
+  static const uint32_t PA_IDLE_OFF_MS = 2500;
 
   for (;;) {
     uint8_t m = gMusic;
     bool wantAudio = (m != MUS_NONE) || gSyn.busy();
-    if (!gOn || !gReady) { gSyn.allOff(); m = MUS_NONE; wantAudio = false; }
+    if (!gOn || !gReady) {
+      gSyn.allOff(); m = MUS_NONE; wantAudio = false;
+      if (ampOn) { digitalWrite(PA, LOW); ampOn = false; ampOffAt = 0; }
+    }
 
     // A cry is played like an effect: it takes all three voices until it ends.
     int16_t cryDex;
@@ -202,6 +210,7 @@ static void audioTask(void *) {
       CryPlayer cp;
       if (gOn && gReady && cp.begin(cryDex)) {
         if (!ampOn) { digitalWrite(PA, HIGH); delay(6); ampOn = true; }
+        ampOffAt = 0;
         gSyn.allOff();
         uint32_t ms;
         while ((ms = cp.step(gSyn)) != 0) pump(ms);
@@ -218,6 +227,7 @@ static void audioTask(void *) {
     if (xQueueReceive(gQ, &id, wantAudio ? 0 : pdMS_TO_TICKS(40)) == pdTRUE) {
       if (gOn && gReady && id < SFX_COUNT) {
         if (!ampOn) { digitalWrite(PA, HIGH); delay(6); ampOn = true; }
+        ampOffAt = 0;
         const SfxDef &d = SFX[id];
         for (uint8_t i = 0; i < d.len; i++) {
           uint16_t f = hzToGb(d.n[i].f);
@@ -235,13 +245,25 @@ static void audioTask(void *) {
     }
 
     if (m == MUS_NONE) {
-      if (ampOn && !gSyn.busy()) { digitalWrite(PA, LOW); ampOn = false; }
+      if (ampOn && !gSyn.busy()) {
+        uint32_t now = millis();
+        if (ampOffAt == 0) {
+          gSyn.allOff();
+          pump(20);                      // drain DAC to clean silence
+          ampOffAt = now + PA_IDLE_OFF_MS;
+        } else if ((int32_t)(now - ampOffAt) >= 0) {
+          digitalWrite(PA, LOW);
+          ampOn = false;
+          ampOffAt = 0;
+        }
+      }
       playing = MUS_NONE; mi1 = mi2 = 0; at1 = at2 = clock = 0;
       continue;
     }
 
     if (m != playing) { playing = m; mi1 = mi2 = 0; at1 = at2 = clock = 0; }
     if (!ampOn) { digitalWrite(PA, HIGH); delay(6); ampOn = true; }
+    ampOffAt = 0;
 
     // 0 = the gym leader battle, 3 = the victory fanfare. Winning used to play
     // index 2, which is the WILD BATTLE theme -- so a win sounded like the fight
