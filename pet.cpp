@@ -516,33 +516,51 @@ void Pet::defTick(bool resting) {
   }
 }
 
-// are there unregistered members left in this base's evolutionary line?
-bool Pet::lineHasUnregistered(int16_t base) const {
-  int16_t cur = base;
-  for (int guard = 0; cur >= 1 && cur <= DEX_COUNT && guard < 6; guard++) {
-    if (!isRegistered(cur)) return true;
-    if (cur == DEX_EEVEE) {
-      int16_t opts[EEVEE_EVO_COUNT];
-      uint8_t n = eeveeOptions(opts);
-      for (uint8_t i = 0; i < n; i++)
-        if (!isRegistered(opts[i])) return true;
-      return false;
+static const SplitEvo *findSplitEvo(int16_t dex) {
+  for (uint8_t i = 0; i < SPLIT_EVO_COUNT; i++)
+    if (SPLIT_EVO_TBL[i].from == dex) return &SPLIT_EVO_TBL[i];
+  return nullptr;
+}
+
+uint8_t Pet::evoOptions(int16_t dex, int16_t *out, uint8_t maxOut) const {
+  if (dex < 1 || dex > DEX_COUNT || !out || !maxOut) return 0;
+  const SplitEvo *sp = findSplitEvo(dex);
+  if (sp) {
+    uint8_t n = 0;
+    for (uint8_t i = 0; i < sp->count && n < maxOut; i++) {
+      int16_t b = sp->to[i];
+      if (b < 1 || b > DEX_COUNT) continue;
+      if (!speciesHasArt(b)) continue;
+      if (!regionAvailable(regionOfDex(b))) continue;
+      out[n++] = b;
     }
-    cur = DEX_TBL[cur].evolvesTo;
+    return n;
   }
+  int16_t ev = DEX_TBL[dex].evolvesTo;
+  if (ev >= 1 && ev <= DEX_COUNT) {
+    out[0] = ev;
+    return 1;
+  }
+  return 0;
+}
+
+static bool lineHasUnregRec(const Pet *p, int16_t cur, int depth) {
+  if (cur < 1 || cur > DEX_COUNT || depth >= 6) return false;
+  if (!p->isRegistered(cur)) return true;
+  int16_t opts[SPLIT_EVO_MAX];
+  uint8_t n = p->evoOptions(cur, opts, SPLIT_EVO_MAX);
+  for (uint8_t i = 0; i < n; i++)
+    if (lineHasUnregRec(p, opts[i], depth + 1)) return true;
   return false;
 }
 
+// are there unregistered members left in this base's evolutionary line?
+bool Pet::lineHasUnregistered(int16_t base) const {
+  return lineHasUnregRec(this, base, 0);
+}
+
 uint8_t Pet::eeveeOptions(int16_t *out) const {
-  uint8_t n = 0;
-  for (uint8_t i = 0; i < EEVEE_EVO_COUNT; i++) {
-    int16_t b = EEVEE_EVOS[i];
-    if (b < 1 || b > DEX_COUNT) continue;
-    if (!speciesHasArt(b)) continue;                     // no art anywhere
-    if (!regionAvailable(regionOfDex(b))) continue;      // pack not on the card
-    out[n++] = b;
-  }
-  return n;
+  return evoOptions(DEX_EEVEE, out, EEVEE_EVO_COUNT);
 }
 
 uint8_t Pet::eggRarity() const {
@@ -1178,27 +1196,31 @@ bool Pet::canEvolveNow() const {
          lowestStat() >= 40;
 }
 
-void Pet::evolve() {
+void Pet::evolve(int16_t chosenTarget) {
   if (!canEvolveNow()) return;
   const DexEntry &d = DEX_TBL[speciesId];
-  prevSpeciesId = speciesId;
+  int16_t opts[SPLIT_EVO_MAX];
+  uint8_t n = evoOptions(speciesId, opts, SPLIT_EVO_MAX);
   int16_t next = d.evolvesTo;
-  if (speciesId == DEX_EEVEE) {
-    // Eevee's branch: all eight, preferring one still missing from the Pokedex,
-    // which is what makes raising Eevees a collection goal rather than a
-    // coin flip. Only ones this player can actually be shown -- see
-    // eeveeOptions(). If none qualify the table's own 134 stands, so a card with
-    // no packs at all still evolves rather than freezing.
-    int16_t opts[EEVEE_EVO_COUNT];
-    uint8_t n = eeveeOptions(opts);
-    if (n) {
-      int16_t fresh[EEVEE_EVO_COUNT];
-      uint8_t m = 0;
-      for (uint8_t i = 0; i < n; i++)
-        if (!isRegistered(opts[i])) fresh[m++] = opts[i];
-      next = m ? fresh[random(m)] : opts[random(n)];
-    }
+  if (chosenTarget > 0) {
+    bool valid = false;
+    for (uint8_t i = 0; i < n; i++)
+      if (opts[i] == chosenTarget) { valid = true; break; }
+    if (!valid && n == 0 && chosenTarget == d.evolvesTo) valid = true;
+    if (!valid) return;
+    next = chosenTarget;
+  } else if (n > 1) {
+    // Fallback when invoked without an explicit UI choice (serial EVOLVE / tests):
+    // prefer an unregistered available branch, else pick uniformly among available.
+    int16_t fresh[SPLIT_EVO_MAX];
+    uint8_t m = 0;
+    for (uint8_t i = 0; i < n; i++)
+      if (!isRegistered(opts[i])) fresh[m++] = opts[i];
+    next = m ? fresh[random(m)] : opts[random(n)];
+  } else if (n == 1) {
+    next = opts[0];
   }
+  prevSpeciesId = speciesId;
   speciesId = next;
   if (awayBiome == (int8_t)homeBiome()) awayBiome = -1;
   registerSpecies(speciesId);
@@ -1773,11 +1795,72 @@ bool Pet::toggleWildRegion(uint8_t r) {
   return true;
 }
 
+bool isWildExcludedSpecies(int16_t dex) {
+  // Egg-only canonical starters (Gen 1-7), baby Pokemon (Gen 2-4), and
+  // Shedinja (#292, stays egg-hatchable while blocked from wild spawns).
+  // Evolutions (including all 7 other split evolutions) and Legendaries are
+  // already excluded by R_EVO / R_LEGENDARIO in DEX_TBL.
+  static const int16_t WILD_EXCL[] = {
+    // Starters (Gen 1-7)
+    1, 4, 7,
+    152, 155, 158,
+    252, 255, 258,
+    387, 390, 393,
+    495, 498, 501,
+    650, 653, 656,
+    722, 725, 728,
+    // Baby Pokemon (Gen 2-4)
+    172, 173, 174, 175,
+    236, 238, 239, 240,
+    298, 360,
+    406, 433, 438, 439, 440, 446, 447, 458,
+    // Split-evo special case kept egg-hatchable
+    292
+  };
+  for (size_t i = 0; i < sizeof(WILD_EXCL) / sizeof(WILD_EXCL[0]); i++)
+    if (WILD_EXCL[i] == dex) return true;
+  return false;
+}
+
+bool matchesWildBiome(int16_t dex, uint8_t biome) {
+  if (dex < 1 || dex > DEX_COUNT || biome >= BIOME_COUNT) return false;
+  const DexEntry &e = DEX_TBL[dex];
+  if (e.biome == biome) return true;
+  // Secondary-type crossover for tiny biomes ONLY (Volcano, Snow, Graveyard).
+  // Meadow, Beach, Forest, and Mountain stay strictly primary-type only.
+  if (biome == BIOME_VOLCANO && e.type2 == T_FIRE) return true;
+  if (biome == BIOME_SNOW && e.type2 == T_ICE) return true;
+  if (biome == BIOME_GRAVEYARD && e.type2 == T_GHOST) return true;
+  return false;
+}
+
+float calcWildRarePct(uint8_t biome, int commonCount, int rareCount) {
+  if (biome >= BIOME_COUNT || rareCount <= 0) return 0.0f;
+  static const float BIOME_CAP[BIOME_COUNT] = {
+    12.0f,  // Meadow
+     8.0f,  // Beach
+     8.0f,  // Forest
+    12.0f,  // Volcano (capped to 4%*R -> 8% with 2 Rares)
+    12.0f,  // Mountain
+    12.0f,  // Snow (capped to 4%*R -> 8% with 2 Rares)
+    12.0f   // Graveyard (capped to 4%*R -> 8% with 2 Rares)
+  };
+  float pct = BIOME_CAP[biome];
+  float cap4 = 4.0f * (float)rareCount;
+  if (cap4 < pct) pct = cap4;
+  if (commonCount > 0) {
+    float dyn = (100.0f * (float)rareCount) / (2.0f * (float)commonCount + (float)rareCount);
+    if (dyn < pct) pct = dyn;
+  }
+  return pct;
+}
+
 bool Pet::isWildEligible(int16_t dex, uint8_t biome) const {
   if (dex < 1 || dex > DEX_COUNT || biome >= BIOME_COUNT) return false;
   const DexEntry &e = DEX_TBL[dex];
   if (e.rarity != R_COMUN && e.rarity != R_RARO) return false;
-  if (e.biome != biome) return false;
+  if (isWildExcludedSpecies(dex)) return false;
+  if (!matchesWildBiome(dex, biome)) return false;
   if (!speciesHasArt(dex)) return false;
   uint8_t rg = regionOfDex(dex);
   if (rg >= REGION_ALL) return false;
@@ -1797,11 +1880,39 @@ int16_t Pet::rollWildSpecies(uint8_t biome) const {
       if (nR < CAND_MAX) rar[nR++] = d;
     }
   }
-  if (!nC && !nR) return 0;
-  if (nC && nR) {
-    return (random(100) < 75) ? com[random(nC)] : rar[random(nR)];
+  if (nC > 0 && nR == 0) return com[random(nC)];
+  if (nC > 0 && nR > 0) {
+    float rarePct = calcWildRarePct(biome, nC, nR);
+    uint32_t rareThresh = (uint32_t)(rarePct * 100.0f + 0.5f);
+    return ((uint32_t)random(10000) < rareThresh) ? rar[random(nR)] : com[random(nC)];
   }
-  return nC ? com[random(nC)] : rar[random(nR)];
+  // nC == 0: gather fallback Common pool from Meadow Commons across enabled
+  // regions (or any enabled-region Common if Meadow also has none).
+  int16_t fbCom[CAND_MAX];
+  int nFb = 0;
+  for (int16_t d = 1; d <= DEX_COUNT; d++) {
+    if (DEX_TBL[d].rarity == R_COMUN && isWildEligible(d, BIOME_MEADOW)) {
+      if (nFb < CAND_MAX) fbCom[nFb++] = d;
+    }
+  }
+  if (nFb == 0) {
+    uint16_t eff = effectiveWildRegions();
+    for (int16_t d = 1; d <= DEX_COUNT; d++) {
+      if (DEX_TBL[d].rarity != R_COMUN) continue;
+      if (isWildExcludedSpecies(d) || !speciesHasArt(d)) continue;
+      uint8_t rg = regionOfDex(d);
+      if (rg >= REGION_ALL || !(eff & (uint16_t)(1u << rg))) continue;
+      if (nFb < CAND_MAX) fbCom[nFb++] = d;
+    }
+  }
+  if (!nR && !nFb) return 0;
+  if (!nR) return fbCom[random(nFb)];
+  // Anti-sniper cap (C == 0 && R > 0): never fall back to 100% Rare.
+  float rarePct = calcWildRarePct(biome, 0, nR);
+  uint32_t rareThresh = (uint32_t)(rarePct * 100.0f + 0.5f);
+  if ((uint32_t)random(10000) < rareThresh) return rar[random(nR)];
+  if (nFb > 0) return fbCom[random(nFb)];
+  return 0;
 }
 
 uint32_t Pet::rollSpawnWaitSec() {

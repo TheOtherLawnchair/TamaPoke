@@ -7,7 +7,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
-from dex_data import DEX, TYPE_ACCENTS, CLASSIC, RARE, LEGENDARY, REGIONS, EEVEE_BRANCHES
+from dex_data import DEX, TYPE_ACCENTS, CLASSIC, RARE, LEGENDARY, REGIONS, EEVEE_BRANCHES, SPLIT_EVOS
 from dex_stats import BASE_STATS
 from dex_types import TYPES, TYPE_ORDER, CHART
 
@@ -54,6 +54,20 @@ def main():
     out.append("#define EEVEE_EVO_COUNT %d\n" % len(EEVEE_BRANCHES))
     out.append("static const int16_t EEVEE_EVOS[EEVEE_EVO_COUNT] = { %s };\n\n"
                % ', '.join(str(x) for x in EEVEE_BRANCHES))
+    max_split = max(len(targets) for _, targets in SPLIT_EVOS)
+    out.append("// Interactive split-evolution branches (all targets are R_EVO).\n")
+    out.append("#define SPLIT_EVO_MAX %d\n" % max_split)
+    out.append("#define SPLIT_EVO_COUNT %d\n" % len(SPLIT_EVOS))
+    out.append("struct SplitEvo {\n"
+               "  int16_t from;\n"
+               "  uint8_t count;\n"
+               "  int16_t to[SPLIT_EVO_MAX];\n"
+               "};\n")
+    out.append("static const SplitEvo SPLIT_EVO_TBL[SPLIT_EVO_COUNT] = {\n")
+    for src, targets in SPLIT_EVOS:
+        padded = list(targets) + [0] * (max_split - len(targets))
+        out.append("  { %d, %d, { %s } },\n" % (src, len(targets), ", ".join(str(t) for t in padded)))
+    out.append("};\n\n")
     out.append("// The 18 current types. See tools/dex_types.py for why this game uses the\n"
                "// modern chart rather than the Gen 1 one.\n"
                "enum PkType : uint8_t {\n  ")
@@ -98,7 +112,8 @@ def main():
     # single evolvesTo -- this used to read `| {135, 136}`, which is why Espeon,
     # Umbreon, Leafeon, Glaceon and Sylveon were treated as base forms and came
     # out of eggs. The list lives in dex_data.py so the firmware shares it.
-    evolved = {d[4] for d in DEX if d[4]} | set(EEVEE_BRANCHES)
+    split_targets = {t for _, ts in SPLIT_EVOS for t in ts}
+    evolved = {d[4] for d in DEX if d[4]} | set(EEVEE_BRANCHES) | split_targets
     rarities = []
     out.append("static const DexEntry DEX_TBL[DEX_COUNT + 1] = {\n")
     out.append('  { "?", 0, 0, 0, 0x2946, 50, 50, 50, 50, 50, 50, 0 },  // 0: unused\n')

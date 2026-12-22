@@ -865,6 +865,22 @@ CLASSIC = [1, 4, 7, 25, 133]
 # while five more Eeveelutions sat in the dex hatching out of eggs instead.
 EEVEE_BRANCHES = [134, 135, 136, 196, 197, 470, 471, 700]
 
+# Interactive split-evolution families. DexEntry stores only one evolvesTo, so
+# every secondary branch is listed ONCE here and consumed by gen_dex.py both to
+# mark all split targets evolution-only (R_EVO, never hatching from eggs) and to
+# emit SPLIT_EVO_TBL into dex.h for the interactive evolution choice UI.
+# Shedinja (292) is deliberately NOT listed here so it remains hatchable from
+# eggs while being blocked from wild spawns in pet.cpp.
+SPLIT_EVOS = [
+    (44,  [45, 182]),                      # Gloom -> Vileplume, Bellossom
+    (61,  [62, 186]),                      # Poliwhirl -> Poliwrath, Politoed
+    (79,  [80, 199]),                      # Slowpoke -> Slowbro, Slowking
+    (133, EEVEE_BRANCHES),                 # Eevee -> 8 Eeveelutions
+    (236, [106, 107, 237]),                # Tyrogue -> Hitmonlee, Hitmonchan, Hitmontop
+    (265, [266, 268]),                     # Wurmple -> Silcoon, Cascoon
+    (366, [367, 368]),                     # Clamperl -> Huntail, Gorebyss
+]
+
 REGIONS = [
     ('KANTO', 1,   151, [1, 4, 7, 25, 133]),
     ('JOHTO', 152, 251, [152, 155, 158]),

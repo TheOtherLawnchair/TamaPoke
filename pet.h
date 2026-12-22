@@ -113,6 +113,11 @@ struct BallReward {
 float calcWildCatchProb(int16_t dex, uint16_t curHp, uint16_t maxHp,
                         uint8_t ailment, uint8_t ballType);
 
+// Wild encounter pool helpers (exposed for unit tests & UI inspection).
+bool isWildExcludedSpecies(int16_t dex);
+bool matchesWildBiome(int16_t dex, uint8_t biome);
+float calcWildRarePct(uint8_t biome, int commonCount, int rareCount);
+
 // the individual's medals (bitmask)
 enum : uint16_t {
   MED_LV10 = 1 << 0, MED_LV25 = 1 << 1, MED_LV50 = 1 << 2,
@@ -430,7 +435,7 @@ public:
     return 1.0f - (float)left / (float)EVOLVE_ANIM_MS;
   }
   bool canEvolveNow() const;  // evolution conditions met (ready)
-  void evolve();              // triggers the transformation (called by a user tap)
+  void evolve(int16_t chosenTarget = 0);  // triggers the transformation (optional split target)
   bool canFarewellNow() const;  // final form + 7 days: ready to say goodbye (button)
   // Total neglect RIGHT NOW. THE single answer: tick() counts against it and
   // canRunawayNow() re-checks it, because neglectTicks is frozen (neither
@@ -500,6 +505,7 @@ public:
   // evolving into something that can only draw as a dex number is the same fault
   // just removed from the gym rosters, and here it would be permanent. `out`
   // must hold EEVEE_EVO_COUNT; returns how many were written.
+  uint8_t evoOptions(int16_t dex, int16_t *out, uint8_t maxOut) const;
   uint8_t eeveeOptions(int16_t *out) const;
   uint8_t lowestStat() const { return min(min(fullness, joy), min(energy, hygiene)); }
   PetMood mood() const;

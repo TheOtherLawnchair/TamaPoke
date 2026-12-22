@@ -17,8 +17,8 @@ String FakeSerial::readStringUntil(char){return String("");}
 void setup(); void render(); void onSwipe(int dir); void onSwipeV(int dir);
 extern Pet pet;
 extern bool cardOpen, galleryOpen, clockOpen, kbOpen, menuOpen, partyOpen, partyPick;
-extern bool trainOpen, movePickOpen, battleOpen, gymOpen, playerOpen, boxOpen, pickOpen, jukeOpen;
-extern uint8_t jukePage;
+extern bool trainOpen, movePickOpen, battleOpen, gymOpen, playerOpen, boxOpen, pickOpen, jukeOpen, evoPickOpen;
+extern uint8_t jukePage, evoPickPage;
 extern uint8_t cardPage, gymPage, playerPage, movePickPage, boxPage, pickPage, partyDetail;
 extern int galleryPage; extern bool galleryDirty; extern uint8_t galleryDetail;
 extern uint8_t galleryRegion;
@@ -45,7 +45,7 @@ static int bad=0;
 static void clearAll(){
   gymPick=galleryPick=false;
   cardOpen=galleryOpen=clockOpen=kbOpen=menuOpen=partyOpen=partyPick=false;
-  trainOpen=movePickOpen=battleOpen=gymOpen=playerOpen=boxOpen=pickOpen=jukeOpen=false;
+  trainOpen=movePickOpen=battleOpen=gymOpen=playerOpen=boxOpen=pickOpen=jukeOpen=evoPickOpen=false;
   partyDetail=0; boxSel=boxSwapFrom=0;
 }
 // swipe left; the page must advance and the screen must stay open
@@ -87,6 +87,23 @@ int main(){
   clearAll(); gymOpen=true; gymPick=false;        check("gyms",     &gymOpen,      &gymPage);
   clearAll(); playerOpen=true;                    check("player",   &playerOpen,   &playerPage);
   clearAll(); jukeOpen=true;                      check("jukebox",  &jukeOpen,     &jukePage);
+  {
+    // Eevee's 8-branch split-evolution picker pages on horizontal swipe and wraps
+    Pet savedPet = pet;
+    gRegionArt = 0xFFFF;
+    pet.dbgHatchAs(DEX_EEVEE, false);
+    pet.ageMinutes = 40UL * MINUTES_PER_LEVEL;
+    pet.fullness = pet.joy = pet.energy = pet.hygiene = 95;
+    clearAll(); evoPickOpen = true; evoPickPage = 0;
+    check("evopick", &evoPickOpen, &evoPickPage);
+    onSwipe(-1);
+    if (!evoPickOpen || evoPickPage != 0) { printf("FAIL  evopick    did not wrap back to page 0 (open=%d page=%u)\n", evoPickOpen, evoPickPage); bad++; }
+    else printf("PASS  evopick    wraps circularly across pages\n");
+    onSwipeV(1);
+    if (evoPickOpen) { printf("FAIL  evopick    vertical swipe did not back out\n"); bad++; }
+    else printf("PASS  evopick    vertical swipe backs out\n");
+    pet = savedPet;
+  }
   {
     // circular both ways, like the player card: it never closes off an end
     clearAll(); jukeOpen=true; jukePage=0;

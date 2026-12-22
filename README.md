@@ -3,7 +3,7 @@
 [![Flash in browser](https://img.shields.io/badge/flash-in%20browser-FF6B00?logo=googlechrome&logoColor=white)](https://theotherlawnchair.github.io/TamaPoke/web/)
 [![MakerWorld](https://img.shields.io/badge/MakerWorld-3D%20case-00AE42?logo=bambulab&logoColor=white)](https://makerworld.com/es/models/2937822-tamapoke-a-pokemon-pokeball-tamagotchi)
 ![Board](https://img.shields.io/badge/board-ESP32--S3%20round%20AMOLED-E7352C?logo=espressif&logoColor=white)
-![Firmware](https://img.shields.io/badge/firmware-v3.39-8A2BE2)
+![Firmware](https://img.shields.io/badge/firmware-v3.40-8A2BE2)
 ![Code](https://img.shields.io/badge/code-MIT-blue)
 ![Languages](https://img.shields.io/badge/languages-8-FFCB05)
 [![Stars](https://img.shields.io/github/stars/TheOtherLawnchair/TamaPoke?style=flat&logo=github&color=yellow)](https://github.com/TheOtherLawnchair/TamaPoke/stargazers)
@@ -48,13 +48,14 @@ Compared to upstream [`crenberries428/TamaPoke`](https://github.com/crenberries4
   - Replaced the short 15-second timed dodge run with an **endless 3-heart arcade run** where boulder speed (`1.0x` → `2.7x`), spawn rate, and double-rock density climb smoothly the further you get.
   - Added **golden bonus orbs (`+5 pts`)** in open lanes for risk-reward weaving, anti-teleport fairness on consecutive double-rock rows, snappier lane switching, and a `0.9 s` post-hit invulnerability window so you can reposition instead of getting combo-hit.
 - **Interactive Wild Biome Encounters, Explore Field Trips, Catching & Poké Ball Economy:**
-  - **Wild Spawns:** Unevolved base-form non-legendary Pokémon appear in the mid-ground across all 7 biomes (Meadow, Beach, Forest, Volcano, Mountain, Snow, Graveyard) on an unpredictable **30–90 minute triangular RTC timer** (10-minute silent active window + 60-second wake grace period), rolling **75% Common / 25% Rare** with a **1/64 shiny rate** (sparkle animation + `*!` badge). PSRAM-safe: passive background biome residents temporarily step aside while a wild sprite is loaded.
+  - **Wild Spawns & Rebalanced Biome Odds:** Unevolved base-form Pokémon appear in the mid-ground across all 7 biomes (Meadow, Beach, Forest, Volcano, Mountain, Snow, Graveyard) on an unpredictable **30–90 minute triangular RTC timer** (10-minute silent active window + 60-second wake grace period) with a **1/64 shiny rate** (sparkle animation + `*!` badge). Rare rates use a dynamic per-biome cap (`min(biomeCap, 100·R/(2·C+R), 4·R)` — `12%` Meadow/Mountain/Volcano/Snow/Graveyard, `8%` Beach/Forest), secondary-type crossover for tiny biomes (**Volcano**, **Snow**, **Graveyard** only), and anti-sniper Meadow Common fallback whenever a biome has `0` Commons. **Starters, Baby Pokémon, Legendaries/Mythicals, evolved forms, and split evolutions** never spawn wild (Egg-only / evolution-only). PSRAM-safe: passive background biome residents temporarily step aside while a wild sprite is loaded.
+  - **Interactive Split-Evolution Choice UI:** When **Eevee**, **Tyrogue**, **Slowpoke**, **Poliwhirl**, **Gloom**, **Wurmple**, or **Clamperl** reaches its evolution threshold, tapping Evolve opens a touch-friendly **Evolution Choice picker** (2–3 options on one screen, or a swipe/tap-paginated 2×2 grid for Eevee's 8 forms) showing thumbnails, `NEW` vs. registered Pokédex badges, and `"Keep Form"` — automatically filtered by installed microSD sprite packs. Split targets (**Hitmonlee/Hitmonchan/Hitmontop, Slowking, Politoed, Bellossom, Cascoon, Gorebyss**) are evolution-only and no longer hatch from eggs (**Tyrogue** hatches from eggs; **Shedinja** remains egg-hatchable).
   - **Wild Regions Filter (Settings):** New swipeable **Wild Regions** page in Settings (`6` pages total) with multi-select toggles for all 7 regions (Kanto–Alola). Regions missing a microSD sprite pack are automatically disabled and excluded, along with spriteless species.
   - **Explore (Field Trip) Mode:** Open **Explore** from the hamburger menu to travel to any biome (`-10 ENE`; **Return Home** is free). A **3-tier dual-type habitat affinity matrix** (Native / Neutral / Hostile / Graveyard Spooked) governs stat drain, Restless Sleep, overnight auto-return Home, and **3-strike retreats** whenever a stat hits `≤ 10` away from home.
   - **Wild Battles, Catching & Box-to-Active Raising:** Tapping an active wild Pokémon starts a turn-based wild battle (`-10 ENE`, or `-15 ENE` in Hostile biomes) with a **`BALL`** action opening a Poké / Great / Ultra / Master Ball picker, animated throw arc, 1–3 shake wobbles, and latched capture ball. KO wins award `+1–2` stat training + a guaranteed `+1 Poké Ball` (plus a 15% chance for `+1 Great Ball` on Rare wild KOs). Caught wild Pokémon are stored in the **Box** at Level 1 with `0` training and fresh standard IVs (`8–31`, shiny floor `20`), and can be chosen via **`RAISE FROM BOX`** whenever a new egg waits (while retired pets remain strictly frozen).
   - **Rebalanced Poké Ball Economy & Visual Reward Badges:** Existing and new saves start with **5 Poké Balls** and earn balls across daily first care (`+4`), guaranteed wild KOs, 3-hour wellbeing Pickup, daily minigame variety & `+18` cap runs, Gyms, Elite Four/Champions, per-pet medals, evolutions, proper Farewells, streak milestones, and every 50 Pokédex registrations — with context-aware inline badges on result screens and floating home-screen reward pills. See [Wild Encounters, Biome Exploration & Poké Balls](#wild-encounters-biome-exploration--poké-balls) below for the exact numbers.
 - **Browser Web Installer & Built-in Assets:**
-  - Live one-click browser installer at **[`https://theotherlawnchair.github.io/TamaPoke/web/`](https://theotherlawnchair.github.io/TamaPoke/web/)** (flashes our `v3.39` firmware without erasing existing saves, and uploads any of the 7 PMD SpriteCollab region sprite packs to the microSD over Web Serial).
+  - Live one-click browser installer at **[`https://theotherlawnchair.github.io/TamaPoke/web/`](https://theotherlawnchair.github.io/TamaPoke/web/)** (flashes our `v3.40` firmware without erasing existing saves, and uploads any of the 7 PMD SpriteCollab region sprite packs to the microSD over Web Serial).
   - **What's built into the firmware vs. microSD:** Game Boy chiptune music (`music.h` + `gbsynth.cpp`), Pokémon cries (`cries.h`), all 7 animated biome backgrounds (`drawScene`), battle backgrounds (`backs.h`), gym badges (`badges.h`), trainer avatars (`avatars.h`), and fonts (`uifont.h`, `cjkfont.h`) are **all compiled directly into the firmware**. Only the animated PMD SpriteCollab Pokémon sprites (`web/sprites-*.pak`, unmodified TPK2 format) are loaded onto the microSD card.
 
 ## Screens
@@ -275,8 +276,13 @@ minutes a day** (+18). Asleep, the song stops, so there is no listening joy.
 ### Wild Encounters, Biome Exploration & Poké Balls
 
 #### Wild spawn rules & RTC timer
-- **Eligible pool:** Unevolved base-form Pokémon only (`R_COMUN` / `R_RARO`). Evolutions, Legendaries/Mythicals, spriteless species (`noart.h`), and regions unchecked in **Settings → Wild Regions** (or missing their microSD sprite pack) are excluded.
-- **Rarity & shinies:** **75% Common / 25% Rare** within the active biome and enabled regions (falling back cleanly if only one tier is present). **1/64 shiny chance** — shiny wild spawns animate with golden sparkles and a `*!` badge on the home screen.
+- **Eligible pool & Egg-only exclusions:** Unevolved base-form Pokémon only (`R_COMUN` / `R_RARO`), excluding:
+  - All **Legendaries & Mythicals** (Egg-only), all **Evolved forms** (including split-evolution targets), all **Starters** (Gen 1–7, Egg-only + initial starter pick), all **Baby Pokémon** (Pichu, Cleffa, Igglybuff, Togepi, Tyrogue, Smoochum, Elekid, Magby, Azurill, Wynaut, and Gen 4 babies — Egg-only), **Shedinja** (remains egg-hatchable, blocked from wild spawns), spriteless species (`noart.h`), and regions unchecked in **Settings → Wild Regions** (or missing their microSD sprite pack).
+- **Biome matching & tiny-biome secondary typing:** **Meadow**, **Beach**, **Forest**, and **Mountain** match strictly on primary type (`DexEntry::biome`). **Volcano** (`Fire`), **Snow** (`Ice`), and **Graveyard** (`Ghost`) also include eligible base forms whose **secondary type** matches that biome (e.g., Houndour in Volcano, Sneasel & Lapras in Snow, Sableye in Graveyard).
+- **Dynamic Rare rate & anti-sniper cap:** Instead of a flat split, each biome calculates:
+  `rarePct = min(biomeCap, (100 × R) / (2 × C + R), 4 × R)`
+  where `biomeCap` is **12%** for Meadow, Volcano, Mountain, Snow, and Graveyard (effectively `8%` in Volcano/Snow/Graveyard with 2 Rares via `4 × R`) and **8%** for Beach and Forest. If an active biome + enabled regions yields **0 Commons and 1+ Rares** (e.g., Kanto-only Snow with only Lapras, or Johto-only Graveyard with only Misdreavus), Rare stays strictly capped at `min(biomeCap, 4 × R)` and the remaining `100% − rarePct` rolls from the **Meadow Common pool** across enabled regions (falling back to any enabled-region Common if Meadow is also empty).
+- **Shinies:** **1/64 shiny chance** — shiny wild spawns animate with golden sparkles and a `*!` badge on the home screen.
 - **Unpredictable RTC timer:** Each wait uses a triangular distribution from **30 to 90 minutes** (peaking at 60 minutes), persisted in NVS across sleep and reboots.
 - **10-minute silent window & 60 s wake grace:** A wild Pokémon stays for **10 minutes** strictly on the RTC clock whether the screen is on or off. Missing it despawns silently and schedules the next 30–90 min wait. Waking the screen while a wild Pokémon has `< 60 s` left extends the window to 60 seconds so it never vanishes in your face.
 - **Suppression & travel:** Wild spawns never interrupt eggs, sleep, or Evolution/Farewell/Runaway decision prompts. Changing biomes never resets or accelerates the wait timer; traveling while a wild Pokémon is on screen despawns it and rolls the next 30–90 min wait.
@@ -357,12 +363,15 @@ brings ELECTIVIRE, MAGMORTAR and RHYPERIOR waiting on exactly the same thing.
 - **Never automatic** — a button appears and **you tap to witness it** (with a
   flicker between the old and new form). Each **slip-up delays it by 1 level**.
 - You can **decline** ("keep form"); it re-offers at the next level.
-- *Eevee* branches toward whichever of its **eight** evolutions you're still
-  missing — Vaporeon, Jolteon, Flareon, Espeon, Umbreon, Leafeon, Glaceon and
-  Sylveon. None of the eight hatches from an egg any more: the only way to a
-  Sylveon is to raise an Eevee. A branch is offered only if that region's
-  sprite pack is on the card, so evolving can never hand you a creature the
-  device cannot draw.
+- **Interactive Split Evolutions (7 families):** When any of these 7 species is ready to evolve and has 2+ installed branches, tapping Evolve opens an interactive **Evolution Choice picker** (showing Pokédex thumbnails, `NEW` vs. registered badges, and `"Keep Form"`):
+  - **Eevee:** Vaporeon, Jolteon, Flareon, Espeon, Umbreon, Leafeon, Glaceon, Sylveon *(2-page swipe/tap grid)*
+  - **Tyrogue:** Hitmonlee, Hitmonchan, Hitmontop
+  - **Slowpoke:** Slowbro, Slowking
+  - **Poliwhirl:** Poliwrath, Politoed
+  - **Gloom:** Vileplume, Bellossom
+  - **Wurmple:** Silcoon *(→ Beautifly)*, Cascoon *(→ Dustox)*
+  - **Clamperl:** Huntail, Gorebyss
+  All split targets are evolution-only (`R_EVO`) and never hatch from eggs (Tyrogue hatches from eggs; Shedinja stays egg-hatchable). Branches are automatically filtered by installed microSD sprite packs — if only 1 branch is installed, it falls back cleanly to the normal single-target confirmation.
 
 ### Your party
 - A **farewell** or a **release** doesn't end the relationship any more — the creature

@@ -22,7 +22,7 @@ extern Arduino_Canvas *gfx;
 extern Pet pet;
 extern uint8_t settingsPage;
 extern bool cardOpen, galleryOpen, clockOpen, kbOpen, menuOpen, partyOpen, partyPick;
-extern bool trainOpen, movePickOpen, battleOpen, gymOpen, playerOpen, jukeOpen, exploreOpen;
+extern bool trainOpen, movePickOpen, battleOpen, gymOpen, playerOpen, jukeOpen, exploreOpen, evoPickOpen;
 extern uint8_t cardPage, jukePage;
 extern uint8_t partyDetail, boxDetail;
 extern bool boxOpen, releaseConfirm;
@@ -32,7 +32,7 @@ void startBattle(int16_t dex, uint8_t lvl);
 static int bad = 0;
 static void clearAll(){
   cardOpen=galleryOpen=clockOpen=kbOpen=menuOpen=partyOpen=partyPick=false;
-  trainOpen=movePickOpen=battleOpen=gymOpen=playerOpen=jukeOpen=exploreOpen=false;
+  trainOpen=movePickOpen=battleOpen=gymOpen=playerOpen=jukeOpen=exploreOpen=evoPickOpen=false;
   boxOpen=releaseConfirm=false;
   partyDetail=boxDetail=0;
 }
@@ -69,6 +69,16 @@ int main(){
   clearAll(); playerOpen=true;   check("player");
   clearAll(); menuOpen=true;     check("menu");
   clearAll(); exploreOpen=true;  check("explore");
+  // Split-evo picker requires an evolvable split species (e.g. Eevee at Lv.40)
+  {
+    Pet savedPet = pet;
+    pet.dbgHatchAs(DEX_EEVEE, false);
+    pet.ageMinutes = 40UL * MINUTES_PER_LEVEL;
+    pet.fullness = pet.joy = pet.energy = pet.hygiene = 95;
+    clearAll(); evoPickOpen = true; check("evopick");
+    crumbIs("evopick");
+    pet = savedPet;
+  }
   for (uint8_t p=0;p<2;p++){ clearAll(); jukeOpen=true; jukePage=p;
     char n[16]; snprintf(n,sizeof(n),"jukebox%u",p); check(n); }
   clearAll(); partyOpen=true;    check("party");

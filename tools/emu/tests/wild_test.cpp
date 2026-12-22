@@ -56,7 +56,7 @@ int main() {
         if (sp < 1 || sp > DEX_COUNT) { noBad = false; break; }
         const DexEntry &e = DEX_TBL[sp];
         if (e.rarity != R_COMUN && e.rarity != R_RARO) noBad = false;
-        if (e.biome != b) noBad = false;
+        if (!matchesWildBiome(sp, b)) noBad = false;
         if (!speciesHasArt(sp)) noBad = false;
       }
     }
@@ -513,6 +513,227 @@ int main() {
     ck(!econ.isEgg() && !econ.frozen && econ.speciesId == 133 && econ.level() == 1 &&
        econ.shiny && econ.trAtk == 0 && econ.retreatCount == 0,
        "raised Box mon becomes non-frozen Lv.1 active pet with preserved IVs & shiny");
+  }
+
+  // =========================================================================
+  // 6. Wild Spawn Rebalancing, Biome Caps, Secondary Typing, Anti-Sniper,
+  //    Wild/Egg Exclusions & Interactive Split-Evolution Branches
+  // =========================================================================
+  {
+    gRegionArt = 0xFFFF;
+    pet.wildRegions = WILD_REGION_ALL_MASK;
+
+    // 6a. Exact biome rare cap formula: min(biomeCap, 100*R/(2*C+R), 4*R)
+    ck(nearF(calcWildRarePct(BIOME_MEADOW, 44, 12), 12.0f),
+       "Meadow rare cap is 12%");
+    ck(nearF(calcWildRarePct(BIOME_BEACH, 24, 7), 8.0f),
+       "Beach rare cap is 8%");
+    ck(nearF(calcWildRarePct(BIOME_FOREST, 26, 7), 8.0f),
+       "Forest rare cap is 8%");
+    ck(nearF(calcWildRarePct(BIOME_VOLCANO, 5, 2), 8.0f),
+       "Volcano with 2 Rares caps at 4%*2 = 8% (below 12% biomeCap)");
+    ck(nearF(calcWildRarePct(BIOME_VOLCANO, 10, 4), 12.0f),
+       "Volcano with 4 Rares caps at 12% biomeCap");
+    ck(nearF(calcWildRarePct(BIOME_MOUNTAIN, 10, 11), 12.0f),
+       "Mountain rare cap is 12%");
+    ck(nearF(calcWildRarePct(BIOME_SNOW, 4, 2), 8.0f),
+       "Snow with 2 Rares caps at 4%*2 = 8%");
+    ck(nearF(calcWildRarePct(BIOME_GRAVEYARD, 3, 2), 8.0f),
+       "Graveyard with 2 Rares caps at 4%*2 = 8%");
+    // Dynamic ratio below both caps: e.g. C=20, R=1 -> 100/(41) = 2.439% < 4%
+    ck(nearF(calcWildRarePct(BIOME_MEADOW, 20, 1), 100.0f / 41.0f),
+       "dynamic rare formula (100*R)/(2*C+R) wins when smaller than caps");
+    // C==0 && R>0 sniper cap: min(biomeCap, 4*R)
+    ck(nearF(calcWildRarePct(BIOME_SNOW, 0, 1), 4.0f),
+       "anti-sniper cap with C=0, R=1 in Snow is strictly 4%");
+    ck(nearF(calcWildRarePct(BIOME_GRAVEYARD, 0, 1), 4.0f),
+       "anti-sniper cap with C=0, R=1 in Graveyard is strictly 4%");
+
+    // 6b. Secondary-type crossover: Volcano/Snow/Graveyard ONLY
+    ck(pet.isWildEligible(228, BIOME_VOLCANO),
+       "secondary Fire adds Houndour (#228) to Volcano");
+    ck(pet.isWildEligible(215, BIOME_SNOW) && pet.isWildEligible(131, BIOME_SNOW),
+       "secondary Ice adds Sneasel (#215) and Lapras (#131) to Snow");
+    ck(pet.isWildEligible(302, BIOME_GRAVEYARD),
+       "secondary Ghost adds Sableye (#302) to Graveyard");
+    // Meadow, Beach, Forest, Mountain stay strictly primary-type only
+    // Gastly (#92 Ghost/Poison -> Graveyard primary, Poison secondary -> NOT Meadow)
+    ck(!pet.isWildEligible(92, BIOME_MEADOW),
+       "Meadow stays strictly primary-type only (Gastly secondary Poison excluded)");
+    // Lotad (#270 Water/Grass -> Beach primary, Grass secondary -> NOT Forest)
+    ck(!pet.isWildEligible(270, BIOME_FOREST),
+       "Forest stays strictly primary-type only (Lotad secondary Grass excluded)");
+    // Omanyte (#138 Rock/Water -> Beach override, Rock primary -> NOT Mountain)
+    ck(!pet.isWildEligible(138, BIOME_MOUNTAIN),
+       "Mountain stays strictly primary-type only (Omanyte stays Beach)");
+    // Spheal (#363 Ice/Water -> Snow primary, Water secondary -> NOT Beach)
+    ck(!pet.isWildEligible(363, BIOME_BEACH),
+       "Beach stays strictly primary-type only (Spheal secondary Water excluded)");
+
+    // 6c. Anti-sniper fallback (C == 0 && R > 0):
+    // Kanto-only Snow has 0 Commons and 1 Rare (Lapras #131) -> ~4% Lapras, ~96% Kanto Meadow Commons
+    {
+      pet.wildRegions = (1u << 0);  // Kanto only
+      int laprasHits = 0, meadowCommonHits = 0, otherHits = 0;
+      const int TRIALS = 2000;
+      for (int i = 0; i < TRIALS; i++) {
+        int16_t sp = pet.rollWildSpecies(BIOME_SNOW);
+        if (sp == 131) laprasHits++;
+        else if (sp >= 1 && sp <= 151 && DEX_TBL[sp].rarity == R_COMUN &&
+                 DEX_TBL[sp].biome == BIOME_MEADOW) meadowCommonHits++;
+        else otherHits++;
+      }
+      ck(otherHits == 0 && laprasHits > 30 && laprasHits < 150 && meadowCommonHits > 1800,
+         "Kanto-only Snow caps Lapras at ~4% and fills ~96% from Kanto Meadow Commons");
+    }
+    // Johto-only Graveyard has 0 Commons and 1 Rare (Misdreavus #200) -> ~4% Misdreavus, ~96% Johto Meadow Commons
+    {
+      pet.wildRegions = (1u << 1);  // Johto only
+      int misHits = 0, meadowCommonHits = 0, otherHits = 0;
+      const int TRIALS = 2000;
+      for (int i = 0; i < TRIALS; i++) {
+        int16_t sp = pet.rollWildSpecies(BIOME_GRAVEYARD);
+        if (sp == 200) misHits++;
+        else if (sp >= 152 && sp <= 251 && DEX_TBL[sp].rarity == R_COMUN &&
+                 DEX_TBL[sp].biome == BIOME_MEADOW) meadowCommonHits++;
+        else otherHits++;
+      }
+      ck(otherHits == 0 && misHits > 30 && misHits < 150 && meadowCommonHits > 1800,
+         "Johto-only Graveyard caps Misdreavus at ~4% and fills ~96% from Johto Meadow Commons");
+    }
+    pet.wildRegions = WILD_REGION_ALL_MASK;
+
+    // 6d. Wild exclusions: Starters, Babies, Legendaries, and all 8 split evolutions
+    {
+      static const int16_t STARTERS[] = {
+        1, 4, 7, 152, 155, 158, 252, 255, 258,
+        387, 390, 393, 495, 498, 501, 650, 653, 656, 722, 725, 728
+      };
+      static const int16_t BABIES[] = {
+        172, 173, 174, 175, 236, 238, 239, 240, 298, 360,
+        406, 433, 438, 439, 440, 446, 447, 458
+      };
+      static const int16_t SPLIT_BLOCKED[] = { 107, 237, 199, 186, 182, 268, 292, 368 };
+
+      bool noStarterWild = true;
+      for (int16_t d : STARTERS)
+        for (uint8_t b = 0; b < BIOME_COUNT; b++)
+          if (pet.isWildEligible(d, b)) noStarterWild = false;
+      ck(noStarterWild, "all 21 Starters (Gen 1-7) are excluded from wild spawns");
+
+      bool noBabyWild = true;
+      for (int16_t d : BABIES)
+        for (uint8_t b = 0; b < BIOME_COUNT; b++)
+          if (pet.isWildEligible(d, b)) noBabyWild = false;
+      ck(noBabyWild, "all 18 Baby Pokemon are excluded from wild spawns");
+
+      bool noSplitWild = true;
+      for (int16_t d : SPLIT_BLOCKED)
+        for (uint8_t b = 0; b < BIOME_COUNT; b++)
+          if (pet.isWildEligible(d, b)) noSplitWild = false;
+      ck(noSplitWild, "all 8 leaking split evolutions (incl. Shedinja) never spawn wild");
+    }
+
+    // 6e. Egg pool cleanup: 7 split evos + Hitmonlee are R_EVO (never hatch);
+    //     Tyrogue hatches from eggs; Shedinja stays hatchable from eggs
+    {
+      static const int16_t NO_EGG_SPLITS[] = { 106, 107, 237, 199, 186, 182, 268, 368 };
+      bool allEvoOnly = true;
+      for (int16_t d : NO_EGG_SPLITS)
+        if (DEX_TBL[d].rarity != R_EVO) allEvoOnly = false;
+      ck(allEvoOnly, "Hitmonlee/chan/top, Slowking, Politoed, Bellossom, Cascoon, Gorebyss are R_EVO");
+      ck(DEX_TBL[236].rarity == R_COMUN && !pet.isWildEligible(236, BIOME_MEADOW),
+         "Tyrogue (#236) stays egg-hatchable and egg-only");
+      ck(DEX_TBL[292].rarity == R_RARO && !pet.isWildEligible(292, BIOME_FOREST) &&
+         !pet.isWildEligible(292, BIOME_GRAVEYARD),
+         "Shedinja (#292) stays egg-hatchable (R_RARO) while blocked from wild spawns");
+
+      // Roll 600 eggs across ALL regions and verify none of the 8 evo-only splits hatch
+      pet.region = REGION_ALL;
+      bool badEgg = false;
+      for (int i = 0; i < 600; i++) {
+        int16_t e = pet.pickEggSpecies();
+        for (int16_t d : NO_EGG_SPLITS)
+          if (e == d) badEgg = true;
+      }
+      ck(!badEgg, "600 egg rolls never hatch any of the 8 evolution-only split forms");
+    }
+
+    // 6f. Interactive Split-Evolution Branches (all 7 families + SD pack gating + Cascoon->Dustox)
+    {
+      gRegionArt = 0xFFFF;
+      int16_t opts[SPLIT_EVO_MAX];
+      auto hasTarget = [&](uint8_t n, int16_t want) {
+        for (uint8_t i = 0; i < n; i++) if (opts[i] == want) return true;
+        return false;
+      };
+
+      uint8_t nEevee = pet.evoOptions(133, opts, SPLIT_EVO_MAX);
+      ck(nEevee == 8 && hasTarget(nEevee, 134) && hasTarget(nEevee, 196) && hasTarget(nEevee, 700),
+         "Eevee (#133) offers all 8 branches when all packs installed");
+
+      uint8_t nTyr = pet.evoOptions(236, opts, SPLIT_EVO_MAX);
+      ck(nTyr == 3 && hasTarget(nTyr, 106) && hasTarget(nTyr, 107) && hasTarget(nTyr, 237),
+         "Tyrogue (#236) offers Hitmonlee, Hitmonchan, Hitmontop");
+
+      uint8_t nSlow = pet.evoOptions(79, opts, SPLIT_EVO_MAX);
+      ck(nSlow == 2 && hasTarget(nSlow, 80) && hasTarget(nSlow, 199),
+         "Slowpoke (#79) offers Slowbro and Slowking");
+
+      uint8_t nPoli = pet.evoOptions(61, opts, SPLIT_EVO_MAX);
+      ck(nPoli == 2 && hasTarget(nPoli, 62) && hasTarget(nPoli, 186),
+         "Poliwhirl (#61) offers Poliwrath and Politoed");
+
+      uint8_t nGloom = pet.evoOptions(44, opts, SPLIT_EVO_MAX);
+      ck(nGloom == 2 && hasTarget(nGloom, 45) && hasTarget(nGloom, 182),
+         "Gloom (#44) offers Vileplume and Bellossom");
+
+      uint8_t nWurm = pet.evoOptions(265, opts, SPLIT_EVO_MAX);
+      ck(nWurm == 2 && hasTarget(nWurm, 266) && hasTarget(nWurm, 268),
+         "Wurmple (#265) offers Silcoon and Cascoon");
+
+      uint8_t nClam = pet.evoOptions(366, opts, SPLIT_EVO_MAX);
+      ck(nClam == 2 && hasTarget(nClam, 367) && hasTarget(nClam, 368),
+         "Clamperl (#366) offers Huntail and Gorebyss");
+
+      // Verify Cascoon (#268) evolves into Dustox (#269) at Lv.10 (matching Silcoon->Beautifly)
+      ck(DEX_TBL[268].evolvesTo == 269 && DEX_TBL[268].evolveLevel == DEX_TBL[266].evolveLevel,
+         "Cascoon (#268) evolves into Dustox (#269) at the same level as Silcoon->Beautifly");
+
+      // Sprite-pack filtering: Kanto-only pack installed
+      gRegionArt = (1u << 0);
+      nTyr = pet.evoOptions(236, opts, SPLIT_EVO_MAX);
+      ck(nTyr == 2 && hasTarget(nTyr, 106) && hasTarget(nTyr, 107) && !hasTarget(nTyr, 237),
+         "Kanto-only Tyrogue lists Hitmonlee & Hitmonchan and omits Johto's Hitmontop");
+      nSlow = pet.evoOptions(79, opts, SPLIT_EVO_MAX);
+      ck(nSlow == 1 && opts[0] == 80,
+         "Kanto-only Slowpoke collapses cleanly to 1 branch (Slowbro)");
+      gRegionArt = 0xFFFF;
+
+      // Choosing an explicit split target preserves IVs/training/bond/nickname/shiny/moves
+      // and awards +3 Poke Balls + +1 Great Ball
+      Pet sp;
+      sp.factoryReset();
+      sp.begin();
+      sp.dbgHatchAs(236, true);   // shiny Tyrogue
+      sp.ivAtk = 29; sp.trAtk = 15; sp.bond = 42;
+      sp.rename("ROCKY");
+      sp.setBalls(5, 0, 0, 0);
+      sp.ageMinutes = 25UL * MINUTES_PER_LEVEL;
+      sp.fullness = sp.joy = sp.energy = sp.hygiene = 95;
+      uint8_t mv0 = sp.moves[0];
+      ck(sp.canEvolveNow(), "Tyrogue ready to evolve at Lv.25");
+      // Invalid branch rejected cleanly
+      sp.evolve(6);
+      ck(sp.speciesId == 236, "evolve(invalidTarget) does not mutate species");
+      // Chosen branch Hitmontop (#237) applied with all hooks preserved
+      sp.evolve(237);
+      ck(sp.speciesId == 237 && sp.shiny && sp.isRegistered(237) && sp.isShinyRegistered(237) &&
+         sp.ivAtk == 29 && sp.trAtk == 15 && sp.bond == 42 &&
+         strcmp(sp.nick, "ROCKY") == 0 && sp.moves[0] == mv0 &&
+         sp.balls[BALL_POKE] == 8 && sp.balls[BALL_GREAT] == 1,
+         "evolve(chosenTarget) evolves into chosen branch, keeps stats/nick/shiny, awards balls");
+    }
   }
 
   printf("\n%s (%d failures)\n", bad ? "FAIL" : "ALL PASS", bad);

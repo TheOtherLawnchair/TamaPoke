@@ -159,6 +159,11 @@ int main(){
     for (int16_t d = 1; d <= DEX_COUNT; d++)
       if (DEX_TBL[d].evolvesTo >= 1 && DEX_TBL[d].evolvesTo <= DEX_COUNT)
         isTarget[DEX_TBL[d].evolvesTo] = true;
+    for (int s = 0; s < SPLIT_EVO_COUNT; s++)
+      for (uint8_t i = 0; i < SPLIT_EVO_TBL[s].count; i++) {
+        int16_t t = SPLIT_EVO_TBL[s].to[i];
+        if (t >= 1 && t <= DEX_COUNT) isTarget[t] = true;
+      }
 
     int hatchable = 0;
     for (int16_t d = 1; d <= DEX_COUNT; d++)

@@ -39,7 +39,7 @@
 
 // Version del firmware. Subir este numero en cada release (y manifest.json para
 // el instalador web). Se muestra en la pantalla de ajustes y por serie al arrancar.
-#define FW_VERSION "3.39"
+#define FW_VERSION "3.40"
 #define PET_CRY_GAP_MS 6000  // minimum time between cries from petting
 
 Arduino_DataBus *bus = new Arduino_ESP32QSPI(
@@ -152,6 +152,11 @@ enum : uint8_t { MENU_BAT = 0, MENU_EXPLORE, MENU_DEX, MENU_JUKE, MENU_SETTINGS,
 bool exploreOpen = false;
 uint32_t exploreMsgUntil = 0;
 StrId exploreMsgId = S_LOW_ENE;
+
+// Interactive split-evolution choice picker (Eevee, Tyrogue, Slowpoke,
+// Poliwhirl, Gloom, Wurmple, Clamperl).
+bool evoPickOpen = false;
+uint8_t evoPickPage = 0;
 
 // Wild encounter home-screen PMD sprite (PSRAM-safe: evicts passive biome
 // residents while loaded).
@@ -284,7 +289,7 @@ enum : uint8_t {
   SCR_STARTER = 0, SCR_REGION, SCR_GALLERY, SCR_DEXPICK, SCR_MOVEPICK, SCR_BOX,
   SCR_PARTY, SCR_KEYBOARD, SCR_CARD, SCR_PLAYER, SCR_CLOCK, SCR_GYM, SCR_GYMPICK,
   SCR_LAN, SCR_PICK, SCR_BATTLE, SCR_WIN, SCR_LEARN, SCR_TRAIN, SCR_MENU,
-  SCR_GAME, SCR_JUKEBOX, SCR_EXPLORE, SCR_MAIN, SCR_COUNT
+  SCR_GAME, SCR_JUKEBOX, SCR_EXPLORE, SCR_EVOPICK, SCR_MAIN, SCR_COUNT
 };
 extern const char *const SCREEN_NAME[SCR_COUNT];   // const is internal linkage in C++
 
@@ -309,6 +314,9 @@ void jukeTap(int16_t x, int16_t y);
 void jukeSwipe(int dir);
 void renderExplore();
 void exploreTap(int16_t x, int16_t y);
+void renderEvoPick();
+void evoPickTap(int16_t x, int16_t y);
+void evoPickSwipe(int dir);
 uint8_t pickResolvedLead();
 void startWildBattle();
 void drawMiniBall(int cx, int cy, int r, uint8_t type);
@@ -327,7 +335,7 @@ const char *const SCREEN_NAME[SCR_COUNT] = {
   "starter", "region", "gallery", "dexpick", "movepick", "box",
   "party", "keyboard", "card", "player", "clock", "gym", "gympick",
   "lan", "pick", "battle", "win", "learn", "train", "menu",
-  "minigame", "jukebox", "explore", "main"
+  "minigame", "jukebox", "explore", "evopick", "main"
 };
 
 // Badge art for a region, or nullptr when that region has none yet.
@@ -1526,6 +1534,7 @@ void onSwipeV(int dir) {
     return;                 // on the chooser, vertical does nothing: pick a row
   if (menuOpen) { menuOpen = false; return; }   // any swipe closes the menu
   if (exploreOpen) { exploreOpen = false; return; }
+  if (evoPickOpen) { evoPickOpen = false; return; }
   if (wildBoxFull) return;
   if (battleOpen) return;   // no swiping out of a fight
   if (pickOpen) { pickOpen = false; return; }
@@ -1865,6 +1874,7 @@ void onSwipe(int dir) {
   if (pet.awaitingStarter()) return;  // blocked during the starter choice
   if (menuOpen) { menuOpen = false; return; }   // any swipe closes the menu
   if (exploreOpen) { exploreOpen = false; return; }
+  if (evoPickOpen) { evoPickSwipe(dir); return; }
   if (wildBoxFull) return;
   if (battleOpen) return;   // no swiping out of a fight
   if (pickOpen) {   // horizontal pages the candidates, as everywhere else
@@ -2003,6 +2013,10 @@ void onTap(int16_t x, int16_t y) {
   }
   if (exploreOpen) {
     exploreTap(x, y);
+    return;
+  }
+  if (evoPickOpen) {
+    evoPickTap(x, y);
     return;
   }
   if (playerOpen) {
@@ -2281,10 +2295,19 @@ void onTap(int16_t x, int16_t y) {
     startWildBattle();
     return;
   }
-  // evolution button: opens the evolve/keep dialog
+  // evolution button: split-evo species open the interactive branch picker
+  // whenever 2+ branches are installed; single-target species use confirm dialog
   if (pet.wantEvolveButton() && x >= EVO_BTN_X && x <= EVO_BTN_X + EVO_BTN_W &&
       y >= EVO_BTN_Y && y <= EVO_BTN_Y + EVO_BTN_H) {
-    choiceKind = 1; choiceUntil = millis() + 12000;
+    int16_t opts[SPLIT_EVO_MAX];
+    uint8_t n = pet.evoOptions(pet.speciesId, opts, SPLIT_EVO_MAX);
+    if (n >= 2) {
+      evoPickOpen = true;
+      evoPickPage = 0;
+      sfxPlay(SFX_TAP);
+    } else {
+      choiceKind = 1; choiceUntil = millis() + 12000;
+    }
     return;
   }
   // ending buttons (same box): direct runaway; farewell opens a dialog.
@@ -3976,6 +3999,7 @@ uint8_t uiCurrentScreen() {
   if (pickOpen) return SCR_PICK;
   if (lanOpen) return SCR_LAN;
   if (gymOpen) return gymPick ? SCR_GYMPICK : SCR_GYM;
+  if (evoPickOpen) return SCR_EVOPICK;
   if (pet.hasLearnOffer()) return SCR_LEARN;
   if (gameOpen || sackOpen || spdOpen) return SCR_GAME;
   if (trainOpen) return SCR_TRAIN;
@@ -4070,6 +4094,10 @@ void render() {
   }
   if (exploreOpen) {
     renderExplore();
+    return;
+  }
+  if (evoPickOpen) {
+    renderEvoPick();
     return;
   }
   if (kbOpen) {
@@ -9639,4 +9667,193 @@ void exploreTap(int16_t x, int16_t y) {
   // Tap outside cells backs out
   exploreOpen = false;
   sfxPlay(SFX_TAP);
+}
+
+// ============================================================================
+// Interactive Split-Evolution Choice Picker (466x466 round screen)
+// ============================================================================
+#define EVO_PICK_PER_PAGE 4
+#define EVO_KEEP_X (CX - 108)
+#define EVO_KEEP_Y 368
+#define EVO_KEEP_W 216
+#define EVO_KEEP_H 44
+
+static void evoPickCardRect(uint8_t total, uint8_t idxOnPage,
+                            int &rx, int &ry, int &rw, int &rh) {
+  if (total <= 3) {
+    rw = 316;
+    rx = CX - rw / 2;
+    if (total <= 2) {
+      rh = 78;
+      ry = 136 + (int)idxOnPage * (rh + 16);
+    } else {
+      rh = 68;
+      ry = 104 + (int)idxOnPage * (rh + 12);
+    }
+  } else {
+    rw = 158;
+    rh = 100;
+    const int gapX = 12, gapY = 12;
+    const int x0 = CX - rw - gapX / 2;
+    const int y0 = 102;
+    rx = x0 + (idxOnPage & 1) * (rw + gapX);
+    ry = y0 + (idxOnPage >> 1) * (rh + gapY);
+  }
+}
+
+void renderEvoPick() {
+  gfx->fillScreen(UI_BG_DAY);
+  int16_t opts[SPLIT_EVO_MAX];
+  uint8_t n = pet.evoOptions(pet.speciesId, opts, SPLIT_EVO_MAX);
+  if (n == 0 || !pet.canEvolveNow()) {
+    evoPickOpen = false;
+    gfx->flush();
+    return;
+  }
+  uiTextFit(UIF_BIG, CX, 56, T(S_EVO_CHOOSE), UI_INK, 1, 270);
+  const char *curNm = pet.nick[0] ? pet.nick : DEX_TBL[pet.speciesId].name;
+  uiTextFit(UIF_SMALL, CX, 78, curNm, UI_TRACK_TEXT, 1, 240);
+
+  uint8_t perPage = (n <= 3) ? n : EVO_PICK_PER_PAGE;
+  uint8_t pages = (uint8_t)((n + perPage - 1) / perPage);
+  if (evoPickPage >= pages) evoPickPage = 0;
+  uint8_t start = (uint8_t)(evoPickPage * perPage);
+  uint8_t count = (uint8_t)(n - start);
+  if (count > perPage) count = perPage;
+
+  for (uint8_t i = 0; i < count; i++) {
+    int16_t target = opts[start + i];
+    const DexEntry &de = DEX_TBL[target];
+    bool reg = pet.isRegistered(target);
+    int rx, ry, rw, rh;
+    evoPickCardRect(n, i, rx, ry, rw, rh);
+
+    gfx->fillRoundRect(rx, ry, rw, rh, 14, UI_WHITE);
+    gfx->drawRoundRect(rx, ry, rw, rh, 14, de.accent);
+    gfx->drawRoundRect(rx + 1, ry + 1, rw - 2, rh - 2, 13, de.accent);
+
+    const uint8_t *th = thumbs.get(target);
+    if (n <= 3) {
+      // Horizontal card: thumbnail on left, name in middle, NEW/check on right
+      if (th) {
+        drawThumb(th, rx + 40 - GAL_CELL / 2, ry + rh / 2 - GAL_CELL / 2, 2, false);
+      } else {
+        gfx->fillCircle(rx + 36, ry + rh / 2, 18, de.accent);
+      }
+      uiTextFit(UIF_SMALL, rx + 76, ry + rh / 2 + 6, de.name, UI_INK, 0, rw - 144);
+      if (!reg) {
+        gfx->fillRoundRect(rx + rw - 62, ry + rh / 2 - 12, 52, 24, 10, UI_BAR_OK);
+        uiTextFit(UIF_TINY, rx + rw - 36, ry + rh / 2 + 4, T(S_NEW_TAG), UI_WHITE, 1, 46);
+      } else {
+        int bx = rx + rw - 26, by = ry + rh / 2;
+        gfx->drawCircle(bx, by, 10, UI_BAR_OK);
+        gfx->drawLine(bx - 4, by, bx - 1, by + 3, UI_BAR_OK);
+        gfx->drawLine(bx - 1, by + 3, bx + 5, by - 4, UI_BAR_OK);
+      }
+    } else {
+      // 2x2 grid card (Eevee): thumbnail top-center, name bottom, badge top-right
+      if (th) {
+        drawThumb(th, rx + rw / 2 - GAL_CELL / 2, ry + 36 - GAL_CELL / 2, 2, false);
+      } else {
+        gfx->fillCircle(rx + rw / 2, ry + 36, 18, de.accent);
+      }
+      uiTextFit(UIF_SMALL, rx + rw / 2, ry + rh - 14, de.name, UI_INK, 1, rw - 12);
+      if (!reg) {
+        gfx->fillRoundRect(rx + rw - 46, ry + 6, 40, 18, 7, UI_BAR_OK);
+        uiTextFit(UIF_TINY, rx + rw - 26, ry + 19, T(S_NEW_TAG), UI_WHITE, 1, 36);
+      } else {
+        int bx = rx + rw - 15, by = ry + 15;
+        gfx->drawCircle(bx, by, 8, UI_BAR_OK);
+        gfx->drawLine(bx - 3, by, bx - 1, by + 2, UI_BAR_OK);
+        gfx->drawLine(bx - 1, by + 2, bx + 4, by - 3, UI_BAR_OK);
+      }
+    }
+  }
+
+  // Page dots + tap arrows when paginated (Eevee with 5..8 available forms)
+  if (pages > 1) {
+    const int py = 338;
+    uiText(UIF_SMALL, CX - 64, py + 6, "<", UI_TRACK_TEXT, 1);
+    uiText(UIF_SMALL, CX + 64, py + 6, ">", UI_TRACK_TEXT, 1);
+    for (uint8_t p = 0; p < pages; p++) {
+      int dx = CX + ((int)p * 2 - (int)(pages - 1)) * 10;
+      gfx->fillCircle(dx, py, p == evoPickPage ? 5 : 3,
+                      p == evoPickPage ? UI_INK : UI_TRACK_TEXT);
+    }
+  }
+
+  // Keep Form button
+  gfx->fillRoundRect(EVO_KEEP_X, EVO_KEEP_Y, EVO_KEEP_W, EVO_KEEP_H, 14, UI_TRACK_TEXT);
+  gfx->drawRoundRect(EVO_KEEP_X, EVO_KEEP_Y, EVO_KEEP_W, EVO_KEEP_H, 14, UI_INK);
+  uiTextFit(UIF_SMALL, CX, EVO_KEEP_Y + 28, T(S_EVO_KEEP), UI_INK, 1, EVO_KEEP_W - 20);
+
+  gfx->flush();
+}
+
+void evoPickSwipe(int dir) {
+  int16_t opts[SPLIT_EVO_MAX];
+  uint8_t n = pet.evoOptions(pet.speciesId, opts, SPLIT_EVO_MAX);
+  if (n <= 3) {
+    evoPickOpen = false;
+    return;
+  }
+  uint8_t pages = (uint8_t)((n + EVO_PICK_PER_PAGE - 1) / EVO_PICK_PER_PAGE);
+  if (pages <= 1) {
+    evoPickOpen = false;
+    return;
+  }
+  int p = (int)evoPickPage + (dir > 0 ? -1 : 1);
+  evoPickPage = (uint8_t)((p + pages) % pages);
+  sfxPlay(SFX_TAP);
+}
+
+void evoPickTap(int16_t x, int16_t y) {
+  int16_t opts[SPLIT_EVO_MAX];
+  uint8_t n = pet.evoOptions(pet.speciesId, opts, SPLIT_EVO_MAX);
+  if (n == 0 || !pet.canEvolveNow()) {
+    evoPickOpen = false;
+    return;
+  }
+  // Keep Form button -> decline evolution (identical to single-target Keep)
+  if (x >= EVO_KEEP_X && x <= EVO_KEEP_X + EVO_KEEP_W &&
+      y >= EVO_KEEP_Y && y <= EVO_KEEP_Y + EVO_KEEP_H) {
+    pet.declineEvolve();
+    evoPickOpen = false;
+    sfxPlay(SFX_TAP);
+    return;
+  }
+  uint8_t perPage = (n <= 3) ? n : EVO_PICK_PER_PAGE;
+  uint8_t pages = (uint8_t)((n + perPage - 1) / perPage);
+  if (evoPickPage >= pages) evoPickPage = 0;
+
+  // Tap pagination arrows when > 1 page
+  if (pages > 1 && y >= 318 && y <= 360) {
+    if (x >= CX - 105 && x <= CX - 20) {
+      evoPickPage = (uint8_t)((evoPickPage + pages - 1) % pages);
+      sfxPlay(SFX_TAP);
+      return;
+    }
+    if (x >= CX + 20 && x <= CX + 105) {
+      evoPickPage = (uint8_t)((evoPickPage + 1) % pages);
+      sfxPlay(SFX_TAP);
+      return;
+    }
+  }
+
+  uint8_t start = (uint8_t)(evoPickPage * perPage);
+  uint8_t count = (uint8_t)(n - start);
+  if (count > perPage) count = perPage;
+  for (uint8_t i = 0; i < count; i++) {
+    int rx, ry, rw, rh;
+    evoPickCardRect(n, i, rx, ry, rw, rh);
+    if (x >= rx && x <= rx + rw && y >= ry && y <= ry + rh) {
+      int16_t target = opts[start + i];
+      int16_t old = pet.speciesId;
+      pet.evolve(target);
+      evoPmd.load(old, pet.shiny);
+      audioCry(pet.speciesId);
+      evoPickOpen = false;
+      return;
+    }
+  }
 }
