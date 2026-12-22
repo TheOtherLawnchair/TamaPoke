@@ -39,7 +39,7 @@
 
 // Version del firmware. Subir este numero en cada release (y manifest.json para
 // el instalador web). Se muestra en la pantalla de ajustes y por serie al arrancar.
-#define FW_VERSION "3.38"
+#define FW_VERSION "3.39"
 #define PET_CRY_GAP_MS 6000  // minimum time between cries from petting
 
 Arduino_DataBus *bus = new Arduino_ESP32QSPI(
@@ -312,6 +312,8 @@ void exploreTap(int16_t x, int16_t y);
 uint8_t pickResolvedLead();
 void startWildBattle();
 void drawMiniBall(int cx, int cy, int r, uint8_t type);
+void drawBallRewardPill(int cx, int cy, const BallReward &r, bool floating);
+void drawBallToastOverlay(uint32_t now);
 void unloadBiomeResidents();
 void ensureWildMon();
 void drawWildEncounter(uint32_t now);
@@ -569,7 +571,6 @@ int8_t btlSwapWho = -1;        // 0 = your side, 1 = the foe's, -1 = nothing due
 uint8_t btlMenu = 0;
 bool btlWild = false;
 bool btlWildCaught = false;
-bool btlWildGotBall = false;
 uint8_t btlBallAnim = 0;       // 0 none, 1 throwing, 2 wobbling, 3 caught burst
 uint8_t btlBallType = 0;
 uint8_t btlBallShakes = 0;
@@ -4241,6 +4242,8 @@ void render() {
                      T(S_PARTY_LETGO), UI_BAR_BAD, UI_WHITE);
   }
 
+  drawBallToastOverlay(millis());
+
   if (menuOpen) drawMenu();
 
   gfx->flush();
@@ -4299,6 +4302,7 @@ void startGame() {
   if (pet.isEgg() || pet.sleeping || pet.ceremony) return;
   gameOpen = true;
   gameOverUntil = 0;
+  pet.lastMinigameBalls.clear();
   gameUntil = millis() + GAME_MS;
   gameScore = 0;
   gameMisses = 0;
@@ -4320,15 +4324,33 @@ void startGame() {
 // happiness, and a pet that just played should be happier for it. The
 // gameOver/over guards stop a swipe during the results screen paying twice.
 void leaveGame() {
-  if (!gameOverUntil) pet.playResult(gameScore);
+  if (!gameOverUntil) {
+    pet.playResult(gameScore);
+    if (pet.lastMinigameBalls.any()) {
+      pet.queueBallReward(pet.lastMinigameBalls);
+      pet.lastMinigameBalls.clear();
+    }
+  }
   gameOpen = false;
 }
 void leaveSack() {
-  if (!sackOverUntil) pet.trainStrength(sackPts);
+  if (!sackOverUntil) {
+    pet.trainStrength(sackPts);
+    if (pet.lastMinigameBalls.any()) {
+      pet.queueBallReward(pet.lastMinigameBalls);
+      pet.lastMinigameBalls.clear();
+    }
+  }
   sackOpen = false;
 }
 void leaveSpeed() {
-  if (!spdOverUntil) pet.trainSpeed(spdPts);
+  if (!spdOverUntil) {
+    pet.trainSpeed(spdPts);
+    if (pet.lastMinigameBalls.any()) {
+      pet.queueBallReward(pet.lastMinigameBalls);
+      pet.lastMinigameBalls.clear();
+    }
+  }
   spdOpen = false;
 }
 
@@ -4441,6 +4463,7 @@ void startSack() {
   sackOpen = true;
   sackUntil = millis() + SACK_MS;
   sackOverUntil = 0;
+  pet.lastMinigameBalls.clear();
   sackHits = 0;
   sackPts = 0;
   sackCombo = 0;
@@ -4559,6 +4582,7 @@ void renderSack() {
       snprintf(r, sizeof(r), T(S_RECORD_FMT), pet.strHi);
       uiText(UIF_SMALL, CX, 270, r, ink, 1);
     }
+    drawBallRewardPill(CX, 314, pet.lastMinigameBalls, false);
     gfx->flush();
     return;
   }
@@ -4703,6 +4727,7 @@ void renderGame() {
     }
     const char *msg = gameScore >= 10 ? T(S_GREAT_JOY) : T(S_PLUS_JOY);
     uiTextFit(UIF_SMALL, CX, 298, msg, ink, 1, 340);
+    drawBallRewardPill(CX, 338, pet.lastMinigameBalls, false);
     gfx->flush();
     return;
   }
@@ -5705,6 +5730,8 @@ void startLinkBattle() {
   btlWild = false;
   btlWildCaught = false;
   btlBallAnim = 0;
+  pet.lastWildBalls.clear();
+  pet.lastGymBalls.clear();
   btlOver = false;
   btlWon = false;
   btlMenu = 0;
@@ -5736,6 +5763,8 @@ void startTrainerBattle(uint8_t idx, bool hard) {
   btlWild = false;
   btlWildCaught = false;
   btlBallAnim = 0;
+  pet.lastWildBalls.clear();
+  pet.lastGymBalls.clear();
   btlHard = hard;
   btlFoeAt = 0;
   const Trainer &t = TRAINERS[idx];
@@ -5776,6 +5805,8 @@ void startBattle(int16_t dex, uint8_t lvl) {
   btlWild = false;
   btlWildCaught = false;
   btlBallAnim = 0;
+  pet.lastWildBalls.clear();
+  pet.lastGymBalls.clear();
   btlOver = false;
   btlWon = false;
   btlMenu = 0;
@@ -5870,8 +5901,9 @@ void startWildBattle() {
   btlTrainer = -1;
   btlHard = false;
   btlWildCaught = false;
-  btlWildGotBall = false;
   btlBallAnim = 0;
+  pet.lastWildBalls.clear();
+  pet.lastGymBalls.clear();
   btlMsgCount = 0;
   btlOver = false;
   btlWon = false;
@@ -6097,7 +6129,8 @@ static void btlResolve(uint8_t yourMove) {
     }
     if (btlWild) {
       if (btlWon) {
-        btlTrainGain = pet.wildKoReward(btlFoe.dex, btlTrainWhich, btlWildGotBall);
+        BallReward wBalls;
+        btlTrainGain = pet.wildKoReward(btlFoe.dex, btlTrainWhich, wBalls);
         pet.clearWildSpawn(rtcEpoch());
         audioMusic(MUS_VICTORY);
         sfxPlay(SFX_VICTORY);
@@ -6105,9 +6138,6 @@ static void btlResolve(uint8_t yourMove) {
         if (btlTrainGain) {
           static const StrId TN[3] = { S_TR_ATK, S_TR_DEF, S_TR_SPE };
           btlSay(T(S_WIN_TRAIN_FMT), T(TN[btlTrainWhich % 3]), btlTrainGain);
-        }
-        if (btlWildGotBall) {
-          btlSay(T(S_BALL_GOT_FMT), 1u, ballName(BALL_POKE));
         }
         return;
       } else {
@@ -6280,12 +6310,11 @@ void renderWin() {
   } else if (btlPetIn && btlTrainer >= 0) {
     uiTextFit(UIF_TINY, CX, 358, T(S_WIN_MAXED), UI_TRACK_TEXT, 1, 300);
   }
-  if (pet.showBallToast()) {
-    snprintf(l, sizeof(l), T(S_BALL_GOT_FMT), (unsigned)pet.ballToastQty, ballName(pet.ballToastType));
-    uiTextFit(UIF_TINY, CX, 376, l, UI_BAR_WARN, 1, 300);
+  if (pet.lastGymBalls.any()) {
+    drawBallRewardPill(CX, 384, pet.lastGymBalls, false);
   }
 
-  uiText(UIF_SMALL, CX, 398, T(S_BACK), UI_TRACK_TEXT, 1);
+  uiText(UIF_SMALL, CX, 416, T(S_BACK), UI_TRACK_TEXT, 1);
   gfx->flush();
 }
 
@@ -6395,6 +6424,9 @@ void renderBattle() {
     for (uint8_t i = 0; i < btlMsgCount && i < 4; i++)
       uiTextFit(UIF_TINY, CX, BTL_GRID_Y + 20 + i * 18, btlMsg[i], UI_INK, 1, 310);
     uiText(UIF_TINY, CX, BTL_GRID_Y + 92, "tap...", UI_TRACK_TEXT, 1);
+    if (btlWild && btlOver && btlWon && !btlWildCaught && pet.lastWildBalls.any()) {
+      drawBallRewardPill(CX, 406, pet.lastWildBalls, false);
+    }
   } else if (btlMenu == 0) {
     if (btlWild) {
       // Wild battle 2x2 grid: FIGHT / BALL / POKEMON / RUN
@@ -6921,6 +6953,7 @@ void startSpeedGame() {
   if (pet.isEgg() || pet.sleeping || pet.ceremony) return;
   spdOpen = true;
   spdOverUntil = 0;
+  pet.lastMinigameBalls.clear();
   spdHits = 0;
   spdPts = 0;
   spdGain = 0;
@@ -7084,6 +7117,7 @@ void renderSpeed() {
       snprintf(r, sizeof(r), T(S_RECORD_FMT), pet.spdHi);
       uiText(UIF_SMALL, CX, 270, r, ink, 1);
     }
+    drawBallRewardPill(CX, 314, pet.lastMinigameBalls, false);
     gfx->flush();
     return;
   }
@@ -9164,12 +9198,6 @@ const char *statusMsg() {
   if (pet.evolving()) return T(S_EVOLVING);
   if (bathUntil) return "Splish splash!";  // universal onomatopoeia
   if (pet.showRetreatToast()) return T(S_FLED_HOME);
-  if (pet.showBallToast()) {
-    static char ballBuf[40];
-    snprintf(ballBuf, sizeof(ballBuf), T(S_BALL_GOT_FMT),
-             (unsigned)pet.ballToastQty, ballName(pet.ballToastType));
-    return ballBuf;
-  }
   if (pet.sleeping) return "";   // the Zs above its head say it
   if (pet.eating()) return T(S_EATING);
   if (pet.tuneToast()) {                  // a jukebox song has just unlocked
@@ -9302,6 +9330,73 @@ void drawMiniBall(int cx, int cy, int r, uint8_t type) {
   int br = r >= 10 ? 4 : 3;
   gfx->fillCircle(cx, cy, br, UI_WHITE);
   gfx->drawCircle(cx, cy, br, UI_INK);
+}
+
+// Shared crisp Poke Ball reward badge strip (inline on result screens or
+// floating pill on the home screen). Draws nothing when no balls were added.
+void drawBallRewardPill(int cx, int cy, const BallReward &r, bool floating) {
+  if (!r.any()) return;
+  const int rad = floating ? 9 : 8;
+  const int pillH = floating ? 34 : 28;
+  const int padX = floating ? 14 : 12;
+  const int itemGap = floating ? 14 : 12;
+  const int iconTextGap = 6;
+  const UiFont &font = floating ? UIF_SMALL : UIF_TINY;
+
+  char labels[BALL_COUNT][12];
+  int itemW[BALL_COUNT] = { 0, 0, 0, 0 };
+  int totalW = 0;
+  uint8_t shown = 0;
+  for (uint8_t b = 0; b < BALL_COUNT; b++) {
+    if (r.qty[b] == 0) continue;
+    if (r.hitCap[b]) snprintf(labels[b], sizeof(labels[b]), "+%u MAX", (unsigned)r.qty[b]);
+    else snprintf(labels[b], sizeof(labels[b]), "+%u", (unsigned)r.qty[b]);
+    int tw = uiTextWidth(font, labels[b]);
+    itemW[b] = rad * 2 + iconTextGap + tw;
+    if (shown > 0) totalW += itemGap;
+    totalW += itemW[b];
+    shown++;
+  }
+  int pillW = totalW + padX * 2;
+  int x0 = cx - pillW / 2;
+  int y0 = cy - pillH / 2;
+
+  if (floating) {
+    gfx->fillRoundRect(x0 + 2, y0 + 3, pillW, pillH, pillH / 2,
+                       gNight ? C565(0x06, 0x0a, 0x16) : C565(0x90, 0x8a, 0x7c));
+  }
+  uint16_t bg = floating ? C565(0xff, 0xfb, 0xee) : UI_WHITE;
+  uint16_t bdr = floating ? UI_BAR_WARN : UI_INK;
+  gfx->fillRoundRect(x0, y0, pillW, pillH, pillH / 2, bg);
+  gfx->drawRoundRect(x0, y0, pillW, pillH, pillH / 2, bdr);
+  if (floating) gfx->drawRoundRect(x0 + 1, y0 + 1, pillW - 2, pillH - 2, pillH / 2 - 1, UI_INK);
+
+  int x = x0 + padX;
+  int textY = uiMidY(font, y0, pillH);
+  for (uint8_t b = 0; b < BALL_COUNT; b++) {
+    if (r.qty[b] == 0) continue;
+    drawMiniBall(x + rad, cy, rad, b);
+    uint16_t tc = (b == BALL_MASTER) ? C565(0x7c, 0x3a, 0xb8)
+                : (b == BALL_ULTRA)  ? C565(0xa0, 0x6c, 0x00)
+                : (b == BALL_GREAT)  ? C565(0x20, 0x58, 0xb8)
+                                     : UI_INK;
+    uiText(font, x + rad * 2 + iconTextGap, textY, labels[b], tc, 0);
+    x += itemW[b] + itemGap;
+  }
+}
+
+void drawBallToastOverlay(uint32_t now) {
+  bool canShow = !menuOpen && !confirmUntil && !choiceKind && !wildBoxFull &&
+                 !partyBannerUntil && !feedMenuUntil &&
+                 !pet.evolving() && pet.ceremony == CER_NONE &&
+                 !pet.showMedal() && !pet.showMilestone();
+  if (pet.pollBallToast(now, canShow)) {
+    if (!pet.sleeping) sfxPlay(SFX_HEART);
+  }
+  if (!canShow || !pet.hasActiveBallToast(now)) return;
+  uint32_t age = now - pet.ballToastStart;
+  int rise = age < 240 ? (int)((240 - age) * 14 / 240) : 0;
+  drawBallRewardPill(CX, 126 + rise, pet.activeBallToast, true);
 }
 
 void unloadBiomeResidents() {

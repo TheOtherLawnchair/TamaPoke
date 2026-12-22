@@ -114,7 +114,13 @@ void Pet::begin() {
   drainAccumFood = drainAccumEne = drainAccumJoy = restlessJoyAccum = 0;
   balls[BALL_POKE] = 5; balls[BALL_GREAT] = 0;
   balls[BALL_ULTRA] = 0; balls[BALL_MASTER] = 0;
-  gymBallDay = 0; gymBallCount = 0; trBallDay = 0; hcBallDay = 0; masterFlags = 0;
+  gymBallDay = 0; gymBallCount = 0; trBallDay = 0; hcBallDay = 0;
+  pickupDay = 0; pickupCount = 0; pickupHours = 0;
+  mgVarDay = 0; mgVarMask = 0;
+  masterFlags = 0;
+  lastMinigameBalls.clear(); lastGymBalls.clear(); lastWildBalls.clear();
+  pendingBallToast.clear(); activeBallToast.clear();
+  ballToastStart = 0; ballToastUntil = 0;
   if (!prefs.getBool("init", false)) {
     prefs.putBool("init", true);
     newEgg();
@@ -493,6 +499,21 @@ void Pet::defTick(bool resting) {
   if (++goodTicks < DEF_TRAIN_TICKS) return;
   goodTicks = 0;
   if (trDef < trMaxDef()) trDef++;
+  // Wellbeing Pickup: every 3 hours of healthy care yields +1 Poke Ball (max 4/day).
+  if (++pickupHours >= PICKUP_HOURS_PER_BALL) {
+    pickupHours = 0;
+    uint32_t d = today() ? today() : 1;
+    if (pickupDay != d) {
+      pickupDay = d;
+      pickupCount = 0;
+    }
+    if (pickupCount < PICKUP_DAILY_CAP) {
+      if (addBalls(BALL_POKE, 1, true) > 0) {
+        pickupCount++;
+        pendingSave = true;
+      }
+    }
+  }
 }
 
 // are there unregistered members left in this base's evolutionary line?
@@ -705,13 +726,13 @@ void Pet::registerCare() {
     lastMilestone = ms;
     milestoneUntil = millis() + 4500;
   }
-  // Poke Ball economy: +2 Poke Balls on daily first care, +2 Ultra Balls on
+  // Poke Ball economy: +4 Poke Balls on daily first care, +2 Ultra Balls on
   // 7-day streak milestones, and one-time +1 Master Ball on 30-day streak.
-  addBalls(BALL_POKE, 2);
-  if (streak > 0 && (streak % 7) == 0) addBalls(BALL_ULTRA, 2);
+  addBalls(BALL_POKE, 4, true);
+  if (streak > 0 && (streak % 7) == 0) addBalls(BALL_ULTRA, 2, true);
   if (streak >= 30 && !(masterFlags & (1u << 7))) {
     masterFlags |= (1u << 7);
-    addBalls(BALL_MASTER, 1);
+    addBalls(BALL_MASTER, 1, true);
   }
   checkMedals();
   save();
@@ -736,9 +757,12 @@ void Pet::checkMedals() {
   if (weight == 0 && level() >= 5 && careMistakes == 0) medals |= MED_FIT;
   uint16_t gained = medals & ~before;
   if (gained) {
-    for (uint16_t m = gained; m; m &= (m - 1)) totalMedals++;
+    uint8_t nNew = 0;
+    for (uint16_t m = gained; m; m &= (m - 1)) { totalMedals++; nNew++; }
     newMedal = gained;
     medalUntil = millis() + 4000;
+    // +2 Poke Balls for each newly earned per-pet medal.
+    addBalls(BALL_POKE, (uint8_t)(nNew * 2), true);
     if (!sleeping) sfxPlay(SFX_MEDAL);
     save();
   }
@@ -1178,6 +1202,9 @@ void Pet::evolve() {
   speciesId = next;
   if (awayBiome == (int8_t)homeBiome()) awayBiome = -1;
   registerSpecies(speciesId);
+  // Evolution reward: +3 Poke Balls and +1 Great Ball (queued for post-anim toast).
+  addBalls(BALL_POKE, 3, true);
+  addBalls(BALL_GREAT, 1, true);
   checkLearnGates();   // the new form may gate a move at this very level
   sfxPlay(SFX_EVOLVE);
   evolveUntil = millis() + EVOLVE_ANIM_MS;
@@ -1243,7 +1270,7 @@ uint8_t Pet::playResult(uint8_t score) {
   // ceiling.
   addBond((uint8_t)(2 + gain / 6));
   registerCare();
-  if (rawGain >= 10) awardTrainingCapBall();
+  awardMinigameBalls(MG_BRACE, rawGain);
   save();
   return gain;
 }
@@ -1292,7 +1319,7 @@ uint8_t Pet::trainSpeed(uint16_t hits) {
   // ceiling.
   addBond((uint8_t)(2 + gain / 6));
   registerCare();
-  if (rawGain >= 10) awardTrainingCapBall();
+  awardMinigameBalls(MG_DODGE, rawGain);
   save();
   return gain;
 }
@@ -1319,7 +1346,7 @@ uint8_t Pet::trainStrength(uint16_t hits) {
   // ceiling.
   addBond((uint8_t)(2 + gain / 6));
   registerCare();
-  if (rawGain >= 10) awardTrainingCapBall();
+  awardMinigameBalls(MG_BAG, rawGain);
   save();
   return gain;
 }
@@ -1513,6 +1540,11 @@ void Pet::save() {
   prefs.putUChar("gbcnt", gymBallCount);
   prefs.putUInt("tbday", trBallDay);
   prefs.putUInt("hcday", hcBallDay);
+  prefs.putUInt("pkday", pickupDay);
+  prefs.putUChar("pkcnt", pickupCount);
+  prefs.putUChar("pkhr", pickupHours);
+  prefs.putUInt("mgday", mgVarDay);
+  prefs.putUChar("mgmsk", mgVarMask);
   prefs.putUInt("mflg", masterFlags);
 }
 
@@ -1627,6 +1659,13 @@ void Pet::load() {
   gymBallCount = prefs.getUChar("gbcnt", 0);
   trBallDay = prefs.getUInt("tbday", 0);
   hcBallDay = prefs.getUInt("hcday", 0);
+  pickupDay = prefs.getUInt("pkday", 0);
+  pickupCount = prefs.getUChar("pkcnt", 0);
+  if (pickupCount > PICKUP_DAILY_CAP) pickupCount = PICKUP_DAILY_CAP;
+  pickupHours = prefs.getUChar("pkhr", 0);
+  if (pickupHours >= PICKUP_HOURS_PER_BALL) pickupHours = 0;
+  mgVarDay = prefs.getUInt("mgday", 0);
+  mgVarMask = prefs.getUChar("mgmsk", 0) & 0x07;
   masterFlags = prefs.getUInt("mflg", 0);
   if (!isEgg() && moveCount() == 0 && lastLearnLevel == 0) {
     // save from before moves existed: hand it the set it should already have
@@ -2013,14 +2052,17 @@ bool Pet::raiseFromBox(const PartyMon &m) {
   return true;
 }
 
-uint8_t Pet::wildKoReward(int16_t foeDex, uint8_t &which, bool &gotBall) {
+uint8_t Pet::wildKoReward(int16_t foeDex, uint8_t &which, BallReward &ballsOut) {
   which = 0;
-  gotBall = false;
+  ballsOut.clear();
+  lastWildBalls.clear();
   if (ceremony != CER_NONE || isEgg()) return 0;
   uint8_t amt = 1 + (uint8_t)random(2);  // +1 or +2 training points
   uint8_t gained = 0;
+  bool isRare = false;
   if (foeDex >= 1 && foeDex <= DEX_COUNT) {
     const DexEntry &e = DEX_TBL[foeDex];
+    isRare = (e.rarity == R_RARO);
     uint8_t sHp = e.bHp;
     uint8_t sAtk = e.bAtk > e.bSpA ? e.bAtk : e.bSpA;
     uint8_t sDef = e.bDef > e.bSpD ? e.bDef : e.bSpD;
@@ -2039,22 +2081,45 @@ uint8_t Pet::wildKoReward(int16_t foeDex, uint8_t &which, bool &gotBall) {
       }
     }
   }
-  if (random(100) < 20) gotBall = (addBalls(BALL_POKE, 1) > 0);
+  // Guaranteed +1 Poke Ball on every wild KO, plus 15% chance of +1 Great Ball
+  // when knocking out a Rare wild species. Displayed inline on battle win.
+  addBalls(BALL_POKE, 1, false, &ballsOut);
+  if (isRare && random(100) < 15) {
+    addBalls(BALL_GREAT, 1, false, &ballsOut);
+  }
+  lastWildBalls = ballsOut;
   save();
   return gained;
 }
 
-uint8_t Pet::addBalls(uint8_t type, uint8_t qty, bool toast) {
+void Pet::queueBallReward(const BallReward &r) {
+  for (uint8_t i = 0; i < BALL_COUNT; i++) {
+    if (r.qty[i] > 0) pendingBallToast.add(i, r.qty[i], r.hitCap[i]);
+  }
+}
+
+bool Pet::pollBallToast(uint32_t now, bool canShow) {
+  if (activeBallToast.any() && now >= ballToastUntil) {
+    activeBallToast.clear();
+  }
+  if (!canShow || activeBallToast.any() || !pendingBallToast.any()) return false;
+  activeBallToast = pendingBallToast;
+  pendingBallToast.clear();
+  ballToastStart = now;
+  ballToastUntil = now + BALL_TOAST_MS;
+  return true;
+}
+
+uint8_t Pet::addBalls(uint8_t type, uint8_t qty, bool toast, BallReward *inlineOut) {
   if (type >= BALL_COUNT || !qty) return 0;
   uint8_t before = balls[type];
   uint16_t v = (uint16_t)before + qty;
   balls[type] = v > BALL_CAP[type] ? BALL_CAP[type] : (uint8_t)v;
   uint8_t added = balls[type] - before;
-  if (added > 0 && toast) {
-    ballToastType = type;
-    ballToastQty = added;
-    ballToastUntil = millis() + 3500;
-  }
+  if (added == 0) return 0;
+  bool atCap = (balls[type] == BALL_CAP[type]);
+  if (inlineOut) inlineOut->add(type, added, atCap);
+  if (toast) pendingBallToast.add(type, added, atCap);
   return added;
 }
 
@@ -2074,33 +2139,35 @@ void Pet::setBalls(uint8_t poke, uint8_t great, uint8_t ultra, uint8_t master) {
 }
 
 void Pet::awardGymWinBalls(uint8_t regionIdx, uint8_t trainerIdx, bool hard) {
+  lastGymBalls.clear();
   uint32_t d = today() ? today() : 1;
   if (gymBallDay != d) {
     gymBallDay = d;
     gymBallCount = 0;
   }
   if (!hard) {
-    // Easy Gym (0..7): +1 Poke Ball; Easy E4/Champ (8..12): +1 Great Ball (shared 2/day cap)
+    // Easy Gym (0..7): +2 Poke Balls; Easy E4/Champ (8..12): +1 Great Ball
+    // (shared 2/day Gym ball payout cap). Displayed inline on the win screen.
     if (gymBallCount < 2) {
       uint8_t bt = (trainerIdx <= 7) ? BALL_POKE : BALL_GREAT;
-      if (addBalls(bt, 1) > 0) gymBallCount++;
+      uint8_t amt = (trainerIdx <= 7) ? 2 : 1;
+      if (addBalls(bt, amt, false, &lastGymBalls) > 0) gymBallCount++;
     }
   } else {
     // Hard Gym (0..7): +1 Great Ball (counts toward shared 2/day Gym cap)
     if (trainerIdx <= 7 && gymBallCount < 2) {
-      if (addBalls(BALL_GREAT, 1) > 0) gymBallCount++;
+      if (addBalls(BALL_GREAT, 1, false, &lastGymBalls) > 0) gymBallCount++;
     }
     // Hard Champion (12): +1 Ultra Ball once/day + one-time Master Ball per region
     if (trainerIdx == 12) {
       if (hcBallDay != d) {
-        hcBallDay = d;
-        addBalls(BALL_ULTRA, 1);
+        if (addBalls(BALL_ULTRA, 1, false, &lastGymBalls) > 0) hcBallDay = d;
       }
       if (regionIdx < REGION_ALL) {
         uint32_t bit = 1u << regionIdx;
         if (!(masterFlags & bit)) {
           masterFlags |= bit;
-          addBalls(BALL_MASTER, 1);
+          addBalls(BALL_MASTER, 1, false, &lastGymBalls);
         }
       }
     }
@@ -2108,11 +2175,28 @@ void Pet::awardGymWinBalls(uint8_t regionIdx, uint8_t trainerIdx, bool hard) {
   save();
 }
 
-void Pet::awardTrainingCapBall() {
+void Pet::awardMinigameBalls(uint8_t mgId, uint8_t rawGain) {
+  lastMinigameBalls.clear();
   uint32_t d = today() ? today() : 1;
-  if (trBallDay != d) {
-    trBallDay = d;
-    addBalls(BALL_GREAT, 1);
+  if (mgVarDay != d) {
+    mgVarDay = d;
+    mgVarMask = 0;
+  }
+  // Daily minigame variety bonus: +1 Poke Ball on the first completion of each
+  // training minigame (Bag / Dodge / Brace) per day with >= 9 training points.
+  if (mgId < MG_COUNT && rawGain >= MG_VARIETY_MIN_GAIN) {
+    uint8_t bit = (uint8_t)(1u << mgId);
+    if (!(mgVarMask & bit)) {
+      if (addBalls(BALL_POKE, 1, false, &lastMinigameBalls) > 0) {
+        mgVarMask |= bit;
+      }
+    }
+  }
+  // Daily +18 training cap bonus: +1 Great Ball once per day (stacks with variety).
+  if (rawGain >= MG_GREAT_CAP_GAIN && trBallDay != d) {
+    if (addBalls(BALL_GREAT, 1, false, &lastMinigameBalls) > 0) {
+      trBallDay = d;
+    }
   }
 }
 

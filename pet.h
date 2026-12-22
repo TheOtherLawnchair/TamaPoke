@@ -71,12 +71,43 @@ uint8_t biomeAffinity(int16_t dex, uint8_t biome);
 
 // Poke Ball inventory types, caps, and wild encounter timing constants.
 enum : uint8_t { BALL_POKE = 0, BALL_GREAT, BALL_ULTRA, BALL_MASTER, BALL_COUNT };
-static const uint8_t BALL_CAP[BALL_COUNT] = { 25, 15, 10, 3 };
+static const uint8_t BALL_CAP[BALL_COUNT] = { 30, 15, 10, 3 };
+// Training minigame indices for the daily variety Poké Ball bitmask (mgVarMask).
+enum : uint8_t { MG_BAG = 0, MG_DODGE = 1, MG_BRACE = 2, MG_COUNT = 3 };
+#define PICKUP_HOURS_PER_BALL 3
+#define PICKUP_DAILY_CAP 4
+#define MG_VARIETY_MIN_GAIN 9
+#define MG_GREAT_CAP_GAIN 18
+#define BALL_TOAST_MS 3800UL
 #define WILD_REGION_ALL_MASK ((uint16_t)((1u << REGION_ALL) - 1u))
 #define WILD_WINDOW_SEC 600UL
 #define WILD_GRACE_SEC 60UL
 #define WILD_SHINY_DENOM 64
 #define MAX_RETREATS 3
+
+// Compact bundle of actual balls added in an event (after cap clamping).
+struct BallReward {
+  uint8_t qty[BALL_COUNT] = { 0, 0, 0, 0 };
+  bool hitCap[BALL_COUNT] = { false, false, false, false };
+  void clear() {
+    for (uint8_t i = 0; i < BALL_COUNT; i++) { qty[i] = 0; hitCap[i] = false; }
+  }
+  bool any() const {
+    for (uint8_t i = 0; i < BALL_COUNT; i++) if (qty[i] > 0) return true;
+    return false;
+  }
+  uint8_t kindCount() const {
+    uint8_t n = 0;
+    for (uint8_t i = 0; i < BALL_COUNT; i++) if (qty[i] > 0) n++;
+    return n;
+  }
+  void add(uint8_t type, uint8_t added, bool atCap) {
+    if (type >= BALL_COUNT || !added) return;
+    uint16_t s = (uint16_t)qty[type] + added;
+    qty[type] = s > 255 ? 255 : (uint8_t)s;
+    if (atCap) hitCap[type] = true;
+  }
+};
 
 // Catch probability for a wild encounter (0.05..0.95 for non-Master, 1.0 Master).
 float calcWildCatchProb(int16_t dex, uint16_t curHp, uint16_t maxHp,
@@ -538,13 +569,32 @@ public:
   uint8_t balls[BALL_COUNT] = { 5, 0, 0, 0 };
   uint32_t gymBallDay = 0;
   uint8_t gymBallCount = 0;
-  uint32_t trBallDay = 0;
-  uint32_t hcBallDay = 0;
+  uint32_t trBallDay = 0;      // daily +18 cap Great Ball day
+  uint32_t hcBallDay = 0;      // daily Hard Champion Ultra Ball day
+  uint32_t pickupDay = 0;      // daily 3h wellbeing Pickup day
+  uint8_t pickupCount = 0;     // 0..PICKUP_DAILY_CAP (4/day)
+  uint8_t pickupHours = 0;     // 0..PICKUP_HOURS_PER_BALL-1 healthy hours toward next Pickup
+  uint32_t mgVarDay = 0;       // daily minigame variety bonus day
+  uint8_t mgVarMask = 0;       // 3-bit mask: bit 0=Bag, bit 1=Dodge, bit 2=Brace
   uint32_t masterFlags = 0;    // bits 0..6: Hard Champ per region; bit 7: 30d streak; bits 8..23: 50..800 dex
-  uint8_t ballToastType = 0;
-  uint8_t ballToastQty = 0;
+
+  // Context-aware ball reward indicators:
+  // - Inline rewards for result screens (minigames, Gym wins, wild KOs)
+  // - Queued floating toast for main-screen rewards (daily care, Pickup,
+  //   medals, streak, evolution, farewell, 50-dex Master Ball)
+  BallReward lastMinigameBalls;
+  BallReward lastGymBalls;
+  BallReward lastWildBalls;
+  BallReward pendingBallToast;
+  BallReward activeBallToast;
+  uint32_t ballToastStart = 0;
   uint32_t ballToastUntil = 0;
-  bool showBallToast() const { return millis() < ballToastUntil && ballToastQty > 0; }
+  bool hasActiveBallToast(uint32_t now) const { return activeBallToast.any() && now < ballToastUntil; }
+  bool showBallToast() const { return hasActiveBallToast(millis()); }
+  void queueBallReward(const BallReward &r);
+  // Advances the floating toast queue on the home screen. Returns true on the
+  // exact frame a newly queued toast starts displaying (so caller can play SFX).
+  bool pollBallToast(uint32_t now, bool canShow);
 
   // Habitat & Explore helpers
   uint8_t homeBiome() const {
@@ -580,15 +630,15 @@ public:
   // Catching, wild KO rewards, and Box-to-Active raising
   PartyMon makeWildCaughtMon(int16_t dex, bool isShiny);
   bool raiseFromBox(const PartyMon &m);
-  uint8_t wildKoReward(int16_t foeDex, uint8_t &which, bool &gotBall);
+  uint8_t wildKoReward(int16_t foeDex, uint8_t &which, BallReward &ballsOut);
   void registerWildSpecies(int16_t dex, bool isShiny);
 
   // Poke Ball economy
-  uint8_t addBalls(uint8_t type, uint8_t qty, bool toast = true);
+  uint8_t addBalls(uint8_t type, uint8_t qty, bool toast = true, BallReward *inlineOut = nullptr);
   bool useBall(uint8_t type);
   void setBalls(uint8_t poke, uint8_t great, uint8_t ultra, uint8_t master);
   void awardGymWinBalls(uint8_t regionIdx, uint8_t trainerIdx, bool hard);
-  void awardTrainingCapBall();
+  void awardMinigameBalls(uint8_t mgId, uint8_t rawGain);
   void checkMasterDexMilestones(bool toast = true);
 private:
   PetPrefs prefs;

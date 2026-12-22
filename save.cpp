@@ -38,7 +38,9 @@ const SaveField SAVE_FIELDS[] = {
   { "wdex", SK_I16 },   { "wlvl", SK_U8 },    { "wshy", SK_BOOL },
   { "abio", SK_I8 },    { "rtrt", SK_U8 },    { "balls", SK_BYTES },
   { "gbday", SK_U32 },  { "gbcnt", SK_U8 },   { "tbday", SK_U32 },
-  { "hcday", SK_U32 },  { "mflg", SK_U32 },
+  { "hcday", SK_U32 },  { "pkday", SK_U32 },  { "pkcnt", SK_U8 },
+  { "pkhr", SK_U8 },    { "mgday", SK_U32 },  { "mgmsk", SK_U8 },
+  { "mflg", SK_U32 },
   // the banked creatures
   { "party", SK_BYTES }, { "box", SK_BYTES },
   // settings, so a restored device plays the way it did

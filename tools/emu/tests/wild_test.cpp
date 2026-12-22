@@ -18,7 +18,8 @@ FakeWire Wire;
 volatile int g_touchX = 0, g_touchY = 0;
 volatile bool g_touchDown = false;
 bool wasPressed = false;
-uint32_t millis() { return 1000; }
+static uint32_t g_ms = 1000;
+uint32_t millis() { return g_ms; }
 void sfxPlay(uint8_t) {}
 void FakeESP::restart() { exit(0); }
 int FakeSerial::available() { return 0; }
@@ -295,42 +296,157 @@ int main() {
     const uint32_t DAY1 = 1767268800UL;
     econ.setClock(DAY1);
 
-    // First daily care -> +2 Poke Balls (5 -> 7)
+    // First daily care -> +4 Poke Balls (5 -> 9), queued to home floating toast
     econ.caress();
-    ck(econ.balls[BALL_POKE] == 7, "daily first care awards +2 Poke Balls");
+    ck(econ.balls[BALL_POKE] == 9, "daily first care awards +4 Poke Balls");
+    ck(econ.pendingBallToast.qty[BALL_POKE] == 4, "daily first care queues +4 Poke Ball floating toast");
     econ.caress();
-    ck(econ.balls[BALL_POKE] == 7, "second care same day does not double-award Poke Balls");
+    ck(econ.balls[BALL_POKE] == 9, "second care same day does not double-award Poke Balls");
 
-    // Shared 2/day Gym ball drop cap
-    econ.awardGymWinBalls(0, 0, false);   // Easy Gym -> +1 Poke (8), count=1
+    // Shared 2/day Gym ball drop cap (+2 Easy Gym, +1 Easy E4 / Hard Gym)
+    econ.awardGymWinBalls(0, 0, false);   // Easy Gym -> +2 Poke (11), count=1
+    ck(econ.lastGymBalls.qty[BALL_POKE] == 2 && econ.balls[BALL_POKE] == 11,
+       "Easy Gym win awards +2 Poke Balls inline");
     econ.awardGymWinBalls(0, 8, false);   // Easy E4 -> +1 Great (1), count=2
+    ck(econ.lastGymBalls.qty[BALL_GREAT] == 1 && econ.balls[BALL_GREAT] == 1,
+       "Easy E4 win awards +1 Great Ball inline");
     econ.awardGymWinBalls(0, 0, true);    // Hard Gym -> blocked by shared 2/day cap!
-    ck(econ.balls[BALL_POKE] == 8 && econ.balls[BALL_GREAT] == 1,
+    ck(econ.balls[BALL_POKE] == 11 && econ.balls[BALL_GREAT] == 1 && !econ.lastGymBalls.any(),
        "shared 2/day cap limits Easy Gym / Easy E4 / Hard Gym ball drops");
 
     // Hard Champion -> +1 Ultra (once/day) + +1 Master (one-time per region)
     econ.awardGymWinBalls(0, 12, true);
-    ck(econ.balls[BALL_ULTRA] == 1 && econ.balls[BALL_MASTER] == 1,
+    ck(econ.balls[BALL_ULTRA] == 1 && econ.balls[BALL_MASTER] == 1 &&
+       econ.lastGymBalls.qty[BALL_ULTRA] == 1 && econ.lastGymBalls.qty[BALL_MASTER] == 1,
        "Hard Champion awards +1 Ultra (daily) and +1 Master (one-time per region)");
     econ.awardGymWinBalls(0, 12, true);   // same day & same region -> neither repeats
-    ck(econ.balls[BALL_ULTRA] == 1 && econ.balls[BALL_MASTER] == 1,
+    ck(econ.balls[BALL_ULTRA] == 1 && econ.balls[BALL_MASTER] == 1 && !econ.lastGymBalls.any(),
        "Hard Champion Ultra (same day) and Master (same region) do not repeat");
 
-    // Training +10 threshold Great Ball (once/day)
-    econ.trainStrength(27);               // 27/3 = 9 raw gain (< 10) -> no Great Ball yet
-    ck(econ.balls[BALL_GREAT] == 1, "training gain < 10 does not award Great Ball");
-    econ.trainStrength(30);               // 30/3 = 10 raw gain -> +1 Great (2)
-    ck(econ.balls[BALL_GREAT] == 2, "hitting +10 training gain awards +1 Great Ball");
-    econ.trainSpeed(20);                  // 20/2 = 10 same day -> no second Great Ball
-    ck(econ.balls[BALL_GREAT] == 2, "training Great Ball is limited to once/day");
+    // Minigame daily variety (>= 9 training pts, max 1 per game / 3 per day)
+    // + daily +18 cap Great Ball (once/day, stacks with variety bonus!)
+    econ.trainStrength(24);               // 24/3 = 8 raw gain (< 9) -> no balls
+    ck(!econ.lastMinigameBalls.any() && econ.balls[BALL_POKE] == 11 && econ.balls[BALL_GREAT] == 1,
+       "minigame raw gain < 9 awards no variety or cap balls");
+    econ.trainStrength(27);               // Bag 27/3 = 9 raw gain -> +1 Poke variety (12), 0 Great
+    ck(econ.lastMinigameBalls.qty[BALL_POKE] == 1 && econ.lastMinigameBalls.qty[BALL_GREAT] == 0 &&
+       econ.balls[BALL_POKE] == 12 && econ.balls[BALL_GREAT] == 1,
+       "Bag >= 9 awards +1 Poke Ball variety bonus (not Great Ball)");
+    econ.trainStrength(36);               // Bag again same day (12 raw, <18) -> no second Bag variety
+    ck(!econ.lastMinigameBalls.any() && econ.balls[BALL_POKE] == 12,
+       "repeating Bag same day does not double-award variety Poke Ball");
+    econ.trainSpeed(36);                  // Dodge 36/2 = 18 raw gain -> +1 Poke variety AND +1 Great cap!
+    ck(econ.lastMinigameBalls.qty[BALL_POKE] == 1 && econ.lastMinigameBalls.qty[BALL_GREAT] == 1 &&
+       econ.balls[BALL_POKE] == 13 && econ.balls[BALL_GREAT] == 2,
+       "Dodge +18 stacks +1 Poke variety and +1 Great cap ball on the same run");
+    econ.playResult(30);                  // Brace 30*3/5 = 18 raw gain -> +1 Poke variety (3rd game), NO 2nd Great
+    ck(econ.lastMinigameBalls.qty[BALL_POKE] == 1 && econ.lastMinigameBalls.qty[BALL_GREAT] == 0 &&
+       econ.balls[BALL_POKE] == 14 && econ.balls[BALL_GREAT] == 2,
+       "Brace awards 3rd daily variety Poke Ball while Great +18 cap stays once/day");
+
+    // Guaranteed Wild KO (+1 Poke) + 15% Rare Wild KO Great Ball
+    {
+      uint8_t wh = 0;
+      BallReward wb;
+      econ.setBalls(0, 0, 0, 0);
+      econ.wildKoReward(16, wh, wb);      // Common Pidgey -> guaranteed +1 Poke, never Great
+      ck(wb.qty[BALL_POKE] == 1 && wb.qty[BALL_GREAT] == 0 && econ.balls[BALL_POKE] == 1,
+         "Common wild KO guarantees +1 Poke Ball and never drops Great Ball");
+      int rarePokeHits = 0, rareGreatHits = 0;
+      for (int i = 0; i < 80; i++) {
+        econ.setBalls(0, 0, 0, 0);
+        econ.wildKoReward(147, wh, wb);   // Rare Dratini
+        if (wb.qty[BALL_POKE] == 1) rarePokeHits++;
+        if (wb.qty[BALL_GREAT] == 1) rareGreatHits++;
+      }
+      ck(rarePokeHits == 80 && rareGreatHits >= 3 && rareGreatHits <= 28,
+         "Rare wild KO gives 100% Poke Ball and ~15% Great Ball");
+      econ.setBalls(14, 2, 1, 1);
+    }
+
+    // 3-hour healthy wellbeing Pickup (+1 Poke Ball every 180 healthy ticks, max 4/day)
+    {
+      econ.setBalls(5, 2, 1, 1);
+      econ.pendingBallToast.clear();
+      econ.activeBallToast.clear();
+      econ.pickupDay = 0; econ.pickupCount = 0; econ.pickupHours = 0;
+      econ.setClock(DAY1 + 10UL * 86400UL);
+      econ.fullness = 90; econ.joy = 90; econ.energy = 90; econ.hygiene = 90;
+      econ.sleeping = false; econ.awayBiome = -1;
+      for (int h = 1; h <= 5; h++) {
+        for (int m = 0; m < 180; m++) {
+          econ.fullness = 90; econ.joy = 90; econ.energy = 90; econ.hygiene = 90;
+          g_ms += PET_TICK_MS;
+          econ.update(g_ms);
+        }
+      }
+      // 5 x 3h = 15h healthy care in one day -> capped at 4 Pickups/day!
+      // (Note: leveling up across Lv.10/Lv.25 may also trigger medals; check pickupCount directly!)
+      ck(econ.pickupCount == 4, "3-hour wellbeing Pickup caps at 4/day");
+      // Next RTC day resets Pickup cap
+      econ.setClock(DAY1 + 11UL * 86400UL);
+      econ.setBalls(5, 2, 1, 1);
+      uint8_t pBefore = econ.balls[BALL_POKE];
+      for (int m = 0; m < 180; m++) {
+        econ.fullness = 90; econ.joy = 90; econ.energy = 90; econ.hygiene = 90;
+        g_ms += PET_TICK_MS;
+        econ.update(g_ms);
+      }
+      ck(econ.pickupCount == 1 && econ.balls[BALL_POKE] >= pBefore + 1,
+         "3-hour wellbeing Pickup resets on new RTC day");
+    }
+
+    // Per-pet Medal (+2 Poke Balls per new medal, never double-awarded)
+    {
+      econ.dbgHatchAs(1, false);
+      econ.setBalls(5, 0, 0, 0);
+      econ.pendingBallToast.clear();
+      econ.berryKnown = true;             // qualifies for MED_BERRY only
+      econ.ageMinutes = 60;               // Lv.2 (not Lv.10 / not Fit)
+      econ.weight = 10;
+      econ.streak = 1;
+      econ.bond = 10;
+      econ.lastCareDay = (DAY1 + 11UL * 86400UL) / 86400; // isolate medal from daily care
+      g_ms += PET_TICK_MS;
+      econ.update(g_ms);                  // tick() runs checkMedals()
+      ck(econ.hasMedal(MED_BERRY) && econ.balls[BALL_POKE] == 7,
+         "earning a per-pet Medal awards +2 Poke Balls");
+      g_ms += PET_TICK_MS;
+      econ.update(g_ms);                  // same medal already owned -> no duplicate
+      ck(econ.balls[BALL_POKE] == 7,
+         "already-earned Medal does not double-award Poke Balls");
+    }
+
+    // Evolution reward (+3 Poke Balls + +1 Great Ball merged in pending toast)
+    {
+      econ.dbgHatchAs(1, false);          // Bulbasaur -> evolves to Ivysaur at Lv.16
+      econ.setBalls(5, 0, 0, 0);
+      econ.pendingBallToast.clear();
+      econ.activeBallToast.clear();
+      econ.ageMinutes = 20UL * MINUTES_PER_LEVEL;
+      econ.fullness = 90; econ.joy = 90; econ.energy = 90; econ.hygiene = 90;
+      ck(econ.canEvolveNow(), "Bulbasaur ready to evolve at Lv.20");
+      econ.evolve();
+      ck(econ.speciesId == 2 && econ.balls[BALL_POKE] == 8 && econ.balls[BALL_GREAT] == 1,
+         "Evolution awards +3 Poke Balls and +1 Great Ball");
+      ck(econ.pendingBallToast.qty[BALL_POKE] == 3 && econ.pendingBallToast.qty[BALL_GREAT] == 1,
+         "Evolution queues merged +3 Poke + +1 Great floating toast");
+      // Blocked while evolving / in menu -> stays pending; displays once canShow=true
+      ck(!econ.pollBallToast(g_ms, false) && !econ.hasActiveBallToast(g_ms),
+         "floating ball toast waits cleanly while blocked by animation/menu");
+      ck(econ.pollBallToast(g_ms, true) && econ.hasActiveBallToast(g_ms) &&
+         econ.activeBallToast.qty[BALL_POKE] == 3 && econ.activeBallToast.qty[BALL_GREAT] == 1,
+         "floating ball toast activates once home screen is clear");
+    }
 
     // 7-day Streak (+2 Ultra) & 30-day Streak (one-time +1 Master)
-    econ.streak = 6; econ.lastCareDay = DAY1 / 86400;
-    econ.setClock(DAY1 + 86400UL);        // day 2 -> streak becomes 7
+    econ.setBalls(5, 2, 1, 1);
+    econ.streak = 6; econ.lastCareDay = (DAY1 + 11UL * 86400UL) / 86400;
+    econ.setClock(DAY1 + 12UL * 86400UL);
     econ.caress();
     ck(econ.balls[BALL_ULTRA] == 3, "7-day streak milestone awards +2 Ultra Balls");
-    econ.streak = 29; econ.lastCareDay = (DAY1 + 86400UL) / 86400;
-    econ.setClock(DAY1 + 2UL * 86400UL);  // day 3 -> streak becomes 30
+    econ.streak = 29; econ.lastCareDay = (DAY1 + 12UL * 86400UL) / 86400;
+    econ.setClock(DAY1 + 13UL * 86400UL);
     econ.caress();
     ck(econ.balls[BALL_MASTER] == 2, "30-day streak awards one-time +1 Master Ball");
 
@@ -353,14 +469,24 @@ int main() {
     for (int16_t d = 1; d <= 50; d++) econ.registerWildSpecies(d, false);
     ck(econ.balls[BALL_MASTER] == mBefore + 1, "50 Pokedex registrations awards +1 Master Ball");
 
-    // Ball caps enforced
-    econ.addBalls(BALL_POKE, 99, false);
+    // Ball caps enforced (30 / 15 / 10 / 3) + cap clamping & zero-add suppression
+    econ.setBalls(28, 15, 10, 3);
+    econ.pendingBallToast.clear();
+    econ.activeBallToast.clear();
+    uint8_t addedPartial = econ.addBalls(BALL_POKE, 4, true);
+    ck(addedPartial == 2 && econ.balls[BALL_POKE] == 30 &&
+       econ.pendingBallToast.qty[BALL_POKE] == 2 && econ.pendingBallToast.hitCap[BALL_POKE],
+       "partial cap clamp reports exact actualAdded (+2) and flags MAX");
+    econ.pendingBallToast.clear();
+    uint8_t addedZero = econ.addBalls(BALL_POKE, 4, true);
+    ck(addedZero == 0 && !econ.pendingBallToast.any(),
+       "at-cap addBalls returns 0 and suppresses reward popup completely");
     econ.addBalls(BALL_GREAT, 99, false);
     econ.addBalls(BALL_ULTRA, 99, false);
     econ.addBalls(BALL_MASTER, 99, false);
-    ck(econ.balls[BALL_POKE] == 25 && econ.balls[BALL_GREAT] == 15 &&
+    ck(econ.balls[BALL_POKE] == 30 && econ.balls[BALL_GREAT] == 15 &&
        econ.balls[BALL_ULTRA] == 10 && econ.balls[BALL_MASTER] == 3,
-       "ball inventory caps enforced (25 / 15 / 10 / 3)");
+       "ball inventory caps enforced (30 / 15 / 10 / 3)");
 
     // Caught wild mon (Eevee #133, base form) -> Lv.1, 0 training, wildUntrained flag, IVs 8..31 (shiny floor 20)
     PartyMon wildM = econ.makeWildCaughtMon(133, true);
