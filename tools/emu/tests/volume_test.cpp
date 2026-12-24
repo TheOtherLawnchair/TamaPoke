@@ -25,8 +25,9 @@ extern uint8_t settingsPage, dimStage, gBright;
 static int bad=0;
 static void ck(bool ok,const char*w){printf("%s  %s\n",ok?"PASS":"FAIL",w); if(!ok)bad++;}
 
-// geometry of the volume page, as in the sketch
-#define SET_VOLUME 1
+// geometry of the volume page, as in the sketch (Volume=0, Brightness=1, Wild=2, Lang=3, Time=4, About=5)
+#define SET_VOLUME 0
+#define SET_BRIGHT 1
 #define ROW_Y 214
 #define BAR_X 110
 #define BAR_W 246
@@ -92,10 +93,10 @@ int main(){
   ck(audioVolume() == 40 && clockOpen && settingsPage == SET_VOLUME, "TEST changes nothing but the sound");
 
   // the brightness page is the same slider over 1..10
-  settingsPage = 2;
+  settingsPage = SET_BRIGHT;
   down(BAR_X + 20, BAR_Y); move(BAR_X + BAR_W + 12, BAR_Y); up();
   ck(gBright == 10, "brightness: dragging past the right end gives 10");
-  ck(clockOpen && settingsPage == 2, "and does not page");
+  ck(clockOpen && settingsPage == SET_BRIGHT, "and does not page");
   down(BAR_X + 120, BAR_Y); move(BAR_X - 14, BAR_Y); up();
   ck(gBright == 1, "brightness: dragging past the left end stops at 1, never 0");
   down(BAR_X + BAR_W / 2, BAR_Y); up();

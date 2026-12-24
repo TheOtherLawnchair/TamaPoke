@@ -25,7 +25,7 @@ extern bool cardOpen, galleryOpen, clockOpen, kbOpen, menuOpen, partyOpen, party
 extern bool trainOpen, movePickOpen, battleOpen, gymOpen, playerOpen, jukeOpen, exploreOpen, evoPickOpen;
 extern uint8_t cardPage, jukePage;
 extern uint8_t partyDetail, boxDetail;
-extern bool boxOpen, releaseConfirm;
+extern bool boxOpen, releaseConfirm, boxBulkMode, boxBulkConfirm;
 extern Party party;
 void startBattle(int16_t dex, uint8_t lvl);
 
@@ -33,7 +33,7 @@ static int bad = 0;
 static void clearAll(){
   cardOpen=galleryOpen=clockOpen=kbOpen=menuOpen=partyOpen=partyPick=false;
   trainOpen=movePickOpen=battleOpen=gymOpen=playerOpen=jukeOpen=exploreOpen=evoPickOpen=false;
-  boxOpen=releaseConfirm=false;
+  boxOpen=releaseConfirm=boxBulkMode=boxBulkConfirm=false;
   partyDetail=boxDetail=0;
 }
 static void check(const char *name){
@@ -99,6 +99,8 @@ int main(){
   clearAll(); partyOpen=true; partyDetail=1; releaseConfirm=true;  check("partyconfirm");
   clearAll(); partyOpen=true; boxOpen=true; boxDetail=1;           check("boxsheet");
   clearAll(); partyOpen=true; boxOpen=true; boxDetail=1; releaseConfirm=true; check("boxconfirm");
+  clearAll(); partyOpen=true; boxOpen=true; boxBulkMode=true;      check("boxbulk");
+  clearAll(); partyOpen=true; boxOpen=true; boxBulkMode=true; boxBulkConfirm=true; check("boxbulkconf");
 
   clearAll();                       crumbIs("main");
   clearAll(); trainOpen=true;       crumbIs("train");

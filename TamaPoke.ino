@@ -39,7 +39,7 @@
 
 // Version del firmware. Subir este numero en cada release (y manifest.json para
 // el instalador web). Se muestra en la pantalla de ajustes y por serie al arrancar.
-#define FW_VERSION "3.40"
+#define FW_VERSION "3.41"
 #define PET_CRY_GAP_MS 6000  // minimum time between cries from petting
 
 Arduino_DataBus *bus = new Arduino_ESP32QSPI(
@@ -204,6 +204,17 @@ uint8_t boxDetail = 0;        // box slot + 1 whose sheet is open
 // because only one sheet can be open at a time and partyDetail/boxDetail
 // already say which.
 bool releaseConfirm = false;
+// Bulk release mode in the Box: hold any occupied Box slot for ~1.5s to start
+// selecting across pages, then tap Cancel or Release (N).
+bool boxBulkMode = false;
+bool boxBulkConfirm = false;
+uint8_t boxBulkSel[(BOX_SLOTS + 7) / 8] = { 0 };
+#define BULK_BTN_Y 352
+#define BULK_BTN_H 48
+#define BULK_L_X 96
+#define BULK_L_W 122
+#define BULK_R_X 228
+#define BULK_R_W 142
 #define BOX_PER_PAGE 6
 // Box slots are indexed with uint8_t, and pages are whole: a partial last page
 // would be unreachable by the page count below.
@@ -218,8 +229,8 @@ char partyBannerName[14] = "";
 
 bool clockOpen = false;       // pantalla de ajuste de hora (deslizar abajo)
 int clockH = 12, clockM = 0;  // hora en edicion
-// settings pages, swiped left/right
-enum { SET_TIME, SET_VOLUME, SET_BRIGHT, SET_LANG, SET_WILD, SET_ABOUT, SET_PAGES };
+// settings pages, swiped left/right: Volume, Brightness, Wild Regions, Language, Time, About
+enum { SET_VOLUME, SET_BRIGHT, SET_WILD, SET_LANG, SET_TIME, SET_ABOUT, SET_PAGES };
 uint8_t gBright = 7;           // screen brightness 1..10, saved under "bri"
 uint8_t settingsPage = 0;
 
@@ -306,6 +317,11 @@ uint8_t uiCurrentScreen();
 void uiConfirmRects(int *b1Top, int *b1Bot, int *b2Top, int *b2Bot);
 void renderParty();
 void renderBox();
+void boxBulkClear();
+bool boxBulkIsSel(uint8_t idx);
+void boxBulkToggle(uint8_t idx);
+uint8_t boxBulkCount();
+int boxSlotAt(int16_t x, int16_t y);
 void openJukebox();
 bool jukeAudible();
 void drawMusicNotes(uint32_t now);
@@ -938,11 +954,10 @@ void loop() {
   // With room it simply joins; with a full party the player is taken straight
   // to the party screen to choose who it replaces, or to let it go.
   if (pet.endedKind != CER_NONE && !partyPick) {
-    // party first, then the box; only a full box makes it your choice
+    // party first, then the box; only a full box makes it your choice.
+    // The "joined the party" notice is shown during the farewell/release ceremony
+    // itself so it never covers the waiting egg screen afterwards.
     if (party.add(pet.endedMon) || party.boxAdd(pet.endedMon)) {
-      snprintf(partyBannerName, sizeof(partyBannerName), "%s",
-               pet.endedMon.nick[0] ? pet.endedMon.nick : DEX_TBL[pet.endedMon.dex].name);
-      partyBannerUntil = now + 3500;
       pet.endedKind = CER_NONE;
       sfxPlay(SFX_MEDAL);
     } else {
@@ -1506,6 +1521,20 @@ void handleTouch() {
       confirmUntil = millis() + 10000;
       holdFired = true;
     }
+    // Holding an occupied Box slot for 1.5s enters bulk release mode.
+    if (!holdFired && !swallowGesture && uiCurrentScreen() == SCR_BOX &&
+        !boxDetail && !wildBoxPick && !boxSwapFrom && !boxBulkMode &&
+        millis() - tStart > 1500 &&
+        abs(tXl - tX0) < 30 && abs(tYl - tY0) < 30) {
+      int bidx = boxSlotAt(tX0, tY0);
+      if (bidx >= 0 && !party.box[bidx].empty()) {
+        boxBulkClear();
+        boxBulkMode = true;
+        boxBulkToggle((uint8_t)bidx);
+        holdFired = true;
+        sfxPlay(SFX_TAP);
+      }
+    }
   } else if (wasPressed) {  // finger lifts: resolve the gesture
     lastInteract = millis();
     if (sliderDrag) {                    // save once, not on every pixel of the drag
@@ -1550,7 +1579,11 @@ void onSwipeV(int dir) {
   if (trainOpen) { trainOpen = false; return; }
   if (jukeOpen) { jukeOpen = false; return; }   // vertical backs out; the song plays on
   if (movePickOpen) { movePickOpen = false; return; }
-  if (boxOpen) { boxOpen = false; boxSel = 0; return; }   // vertical backs out
+  if (boxOpen) {
+    if (boxBulkConfirm) return;
+    if (boxBulkMode) { boxBulkClear(); sfxPlay(SFX_TAP); return; }
+    boxOpen = false; boxSel = 0; return;
+  }   // vertical backs out
   if (partyOpen) {
     if (partyDetail) { partyDetail = 0; return; }
     if (partyPick) { partyPick = false; pet.endedKind = CER_NONE; }
@@ -1619,7 +1652,7 @@ void renderMonSheet(const PartyMon &m, bool fromBox) {
 
   bool isWildMon = fromBox && m.isWildUntrained();
   bool leftOk = isWildMon ? (pet.isEgg() && !pet.awaitingStarter())
-                : fromBox ? (party.firstFree() >= 0)
+                : fromBox ? true
                           : (pet.isEgg() && !pet.awaitingStarter());
   const char *leftLbl = isWildMon ? T(S_RAISE_BTN)
                         : fromBox ? T(S_BOX_TAKE) : T(S_REVIVE);
@@ -1635,9 +1668,7 @@ void renderMonSheet(const PartyMon &m, bool fromBox) {
             T(S_RELEASE_BTN), UI_WHITE, 1, PDET_R_W - 8);
 
   if (!leftOk) {
-    const char *why = isWildMon ? T(S_REVIVE_EGG)
-                      : fromBox ? T(S_PARTY_FULL) : T(S_REVIVE_EGG);
-    uiTextFit(UIF_TINY, CX, PDET_BTN_Y - 8, why, UI_BAR_WARN, 1, 340);
+    uiTextFit(UIF_TINY, CX, PDET_BTN_Y - 8, T(S_REVIVE_EGG), UI_BAR_WARN, 1, 340);
   }
   uiText(UIF_SMALL, CX, 418, T(S_BACK), UI_TRACK_TEXT, 1);
 
@@ -1846,9 +1877,6 @@ void partyTap(int16_t x, int16_t y) {
       return;
     }
     party.replaceAt(i, pet.endedMon);
-    snprintf(partyBannerName, sizeof(partyBannerName), "%s",
-             pet.endedMon.nick[0] ? pet.endedMon.nick : DEX_TBL[pet.endedMon.dex].name);
-    partyBannerUntil = millis() + 3500;
     pet.endedKind = CER_NONE;
     partyPick = false;
     partyOpen = false;
@@ -1910,9 +1938,16 @@ void onSwipe(int dir) {
     return;
   }
   if (boxOpen) {   // horizontal pages the box, as every other paged screen
+    if (boxBulkConfirm) return;
     uint8_t pages = BOX_SLOTS / BOX_PER_PAGE;
     int p = (int)boxPage + (dir > 0 ? -1 : 1);
-    if (p < 0 || p >= pages) { boxOpen = false; boxSel = 0; }
+    if (boxBulkMode) {
+      // In bulk release mode, swiping wraps across pages and never exits bulk mode.
+      boxPage = (uint8_t)((p + pages) % pages);
+      sfxPlay(SFX_TAP);
+      return;
+    }
+    if (p < 0 || p >= pages) { boxOpen = false; boxSel = 0; boxBulkClear(); }
     else boxPage = (uint8_t)p;
     return;
   }
@@ -4251,17 +4286,10 @@ void render() {
     else drawChoiceDialog();
   }
 
-  // "<name> joined the party!" after a farewell or release
-  if (partyBannerUntil) {
-    if (millis() > partyBannerUntil) {
-      partyBannerUntil = 0;
-    } else {
-      char b[40];
-      snprintf(b, sizeof(b), T(S_PARTY_JOINED), partyBannerName);
-      gfx->fillRoundRect(53, 176, 360, 74, 16, UI_BAR_OK);
-      gfx->drawRoundRect(53, 176, 360, 74, 16, UI_INK);
-      uiTextFit(UIF_SMALL, CX, 206 + 14, b, UI_WHITE, 1, 340);
-    }
+  // Never cover the waiting egg screen with a joined-party banner (that notice
+  // now displays inside drawCeremony() before the egg appears).
+  if (partyBannerUntil && (pet.isEgg() || millis() > partyBannerUntil)) {
+    partyBannerUntil = 0;
   }
 
   if (wildBoxFull) {
@@ -4890,7 +4918,7 @@ void openClock() {
   if (!e) e = pet.lastSeenEpoch;
   clockH = (e / 3600) % 24;
   clockM = (e / 60) % 60;
-  settingsPage = SET_TIME;
+  settingsPage = SET_VOLUME;
   clockOpen = true;
 }
 
@@ -8170,6 +8198,44 @@ void renderTrain() {
 // Storage past the six that fight. A creature is moved by picking a party slot
 // and then a box slot, which swaps them -- so one gesture covers deposit,
 // withdraw and exchange rather than needing three.
+void boxBulkClear() {
+  memset(boxBulkSel, 0, sizeof(boxBulkSel));
+  boxBulkMode = false;
+  boxBulkConfirm = false;
+}
+
+bool boxBulkIsSel(uint8_t idx) {
+  return idx < BOX_SLOTS && ((boxBulkSel[idx >> 3] >> (idx & 7)) & 1u) != 0;
+}
+
+void boxBulkToggle(uint8_t idx) {
+  if (idx >= BOX_SLOTS) return;
+  boxBulkSel[idx >> 3] ^= (uint8_t)(1u << (idx & 7));
+}
+
+uint8_t boxBulkCount() {
+  uint8_t n = 0;
+  for (uint8_t i = 0; i < BOX_SLOTS; i++) {
+    if (boxBulkIsSel(i)) {
+      if (party.box[i].empty()) boxBulkSel[i >> 3] &= (uint8_t)~(1u << (i & 7));
+      else n++;
+    }
+  }
+  return n;
+}
+
+int boxSlotAt(int16_t x, int16_t y) {
+  for (uint8_t i = 0; i < BOX_PER_PAGE; i++) {
+    uint8_t idx = boxPage * BOX_PER_PAGE + i;
+    if (idx >= BOX_SLOTS) break;
+    int cx0 = PARTY_GRID_X + (i % 2) * (PARTY_CELL_W + 10);
+    int cy0 = 88 + (i / 2) * (PARTY_CELL_H + 8);
+    if (x >= cx0 && x <= cx0 + PARTY_CELL_W && y >= cy0 && y <= cy0 + PARTY_CELL_H)
+      return (int)idx;
+  }
+  return -1;
+}
+
 void renderBox() {
   // Fill directly with UI_BG_DAY (never clear to BLACK first, so an overlapping
   // QSPI flush on the round AMOLED panel can never catch a half-painted black frame).
@@ -8177,7 +8243,9 @@ void renderBox() {
   char head[32];
   snprintf(head, sizeof(head), T(S_BOX_FMT), party.boxCount(), BOX_SLOTS);
   uiTextFit(UIF_SMALL, CX, 54, head, UI_INK, 1, 260);
-  if (wildBoxPick) {
+  if (boxBulkMode) {
+    uiTextFit(UIF_TINY, CX, 76, T(S_BULK_HINT), UI_BAR_BAD, 1, 320);
+  } else if (wildBoxPick) {
     uiTextFit(UIF_TINY, CX, 76, T(S_BOX_PICK_SWAP), UI_BAR_BAD, 1, 320);
   } else if (boxSwapFrom) {
     const PartyMon &p = party.slots[boxSwapFrom - 1];
@@ -8190,11 +8258,13 @@ void renderBox() {
     uint8_t idx = boxPage * BOX_PER_PAGE + i;
     if (idx >= BOX_SLOTS) break;
     const PartyMon &m = party.box[idx];
+    bool sel = boxBulkMode && !m.empty() && boxBulkIsSel(idx);
     int x = PARTY_GRID_X + (i % 2) * (PARTY_CELL_W + 10);
     int y = 88 + (i / 2) * (PARTY_CELL_H + 8);
-    gfx->fillRoundRect(x, y, PARTY_CELL_W, PARTY_CELL_H, 10,
-                       m.empty() ? UI_TRACK_TEXT : UI_WHITE);
-    gfx->drawRoundRect(x, y, PARTY_CELL_W, PARTY_CELL_H, 10, UI_INK);
+    uint16_t bg = m.empty() ? UI_TRACK_TEXT : (sel ? C565(0xff, 0xe2, 0xe0) : UI_WHITE);
+    gfx->fillRoundRect(x, y, PARTY_CELL_W, PARTY_CELL_H, 10, bg);
+    gfx->drawRoundRect(x, y, PARTY_CELL_W, PARTY_CELL_H, 10, sel ? UI_BAR_BAD : UI_INK);
+    if (sel) gfx->drawRoundRect(x + 1, y + 1, PARTY_CELL_W - 2, PARTY_CELL_H - 2, 9, UI_BAR_BAD);
     if (m.empty()) {
       uiTextFit(UIF_SMALL, x + PARTY_CELL_W / 2, y + PARTY_CELL_H / 2 + 7,
                 T(S_PARTY_EMPTY), 0x8410, 1, PARTY_CELL_W - 8);
@@ -8203,24 +8273,110 @@ void renderBox() {
     const uint8_t *th = thumbs.get(m.dex);
     if (th) drawThumb(th, x - 14, y - 4, 2, false);
     uiTextFit(UIF_SMALL, x + 52, y + 28, m.nick[0] ? m.nick : DEX_TBL[m.dex].name,
-              UI_INK, 0, PARTY_CELL_W - 58);
+              UI_INK, 0, PARTY_CELL_W - (sel ? 72 : 58));
     char l[16];
     snprintf(l, sizeof(l), "Lv.%u%s", (unsigned)m.level, m.shiny ? " *" : "");
     uiText(UIF_TINY, x + 56, y + 52, l, m.shiny ? UI_BAR_WARN : UI_INK, 0);
     if (m.isWildUntrained()) {
       uiTextFit(UIF_TINY, x + PARTY_CELL_W - 6, y + 52, T(S_WILD_TAG), UI_BAR_OK, 2, 54);
     }
+    if (sel) {
+      int cx = x + PARTY_CELL_W - 14, cy = y + 14;
+      gfx->fillCircle(cx, cy, 9, UI_BAR_BAD);
+      gfx->drawLine(cx - 4, cy, cx - 1, cy + 3, UI_WHITE);
+      gfx->drawLine(cx - 1, cy + 3, cx + 4, cy - 3, UI_WHITE);
+    }
   }
-  // A page number, not a dot row: 20 dots at 26 px do not fit the round panel.
   char pg[12];
   snprintf(pg, sizeof(pg), "%u/%u", (unsigned)boxPage + 1,
            (unsigned)(BOX_SLOTS / BOX_PER_PAGE));
-  uiText(UIF_SMALL, CX, 372, pg, UI_INK, 1);
-  uiText(UIF_SMALL, CX, 406, T(S_BACK), UI_TRACK_TEXT, 1);
+  if (boxBulkMode) {
+    uiText(UIF_TINY, CX, 338, pg, UI_INK, 1);
+    uint8_t nSel = boxBulkCount();
+    // Bottom Cancel + Release (N) buttons
+    gfx->fillRoundRect(BULK_L_X, BULK_BTN_Y, BULK_L_W, BULK_BTN_H, 12, UI_TRACK_TEXT);
+    gfx->drawRoundRect(BULK_L_X, BULK_BTN_Y, BULK_L_W, BULK_BTN_H, 12, UI_INK);
+    uiTextFit(UIF_SMALL, BULK_L_X + BULK_L_W / 2, BULK_BTN_Y + BULK_BTN_H / 2 + 7,
+              T(S_CANCEL), UI_INK, 1, BULK_L_W - 10);
+
+    gfx->fillRoundRect(BULK_R_X, BULK_BTN_Y, BULK_R_W, BULK_BTN_H, 12,
+                       nSel ? UI_BAR_BAD : UI_TRACK_TEXT);
+    gfx->drawRoundRect(BULK_R_X, BULK_BTN_Y, BULK_R_W, BULK_BTN_H, 12, UI_INK);
+    char relLbl[28];
+    snprintf(relLbl, sizeof(relLbl), T(S_BULK_REL_FMT), (unsigned)nSel);
+    uiTextFit(UIF_SMALL, BULK_R_X + BULK_R_W / 2, BULK_BTN_Y + BULK_BTN_H / 2 + 7,
+              relLbl, nSel ? UI_WHITE : 0x8410, 1, BULK_R_W - 10);
+
+    if (boxBulkConfirm) {
+      char q[36];
+      snprintf(q, sizeof(q), T(S_BULK_CONFIRM_FMT), (unsigned)nSel);
+      drawConfirmPanel(q, T(S_RELEASE_GONE), nullptr, UI_BAR_BAD,
+                       T(S_YES), UI_BAR_BAD, UI_WHITE, T(S_NO), UI_TRACK_TEXT, UI_INK);
+    }
+  } else {
+    // A page number, not a dot row: 20 dots at 26 px do not fit the round panel.
+    uiText(UIF_SMALL, CX, 372, pg, UI_INK, 1);
+    uiText(UIF_SMALL, CX, 406, T(S_BACK), UI_TRACK_TEXT, 1);
+  }
   gfx->flush();
 }
 
 void boxTap(int16_t x, int16_t y) {
+  // Bulk release confirmation modal
+  if (boxBulkConfirm) {
+    int c1t, c1b, c2t, c2b;
+    uiConfirmRects(&c1t, &c1b, &c2t, &c2b);
+    if (x >= CONFIRM_BTN_X && x <= CONFIRM_BTN_X + CONFIRM_BTN_W) {
+      if (y >= c1t && y <= c1b) {          // YES -- release all selected in one NVS write
+        bool any = false;
+        for (uint8_t i = 0; i < BOX_SLOTS; i++) {
+          if (boxBulkIsSel(i) && !party.box[i].empty()) {
+            party.box[i] = PartyMon();
+            any = true;
+          }
+        }
+        if (any) party.boxSave();
+        boxSwapFrom = 0;
+        boxSel = 0;
+        boxBulkClear();
+        sfxPlay(SFX_BYE);
+        return;
+      }
+      if (y >= c2t && y <= c2b) {          // NO
+        boxBulkConfirm = false;
+        sfxPlay(SFX_TAP);
+        return;
+      }
+    }
+    return;  // modal: swallow taps outside YES/NO
+  }
+  // Bulk release selection mode
+  if (boxBulkMode) {
+    if (y >= BULK_BTN_Y && y <= BULK_BTN_Y + BULK_BTN_H) {
+      if (x >= BULK_L_X && x <= BULK_L_X + BULK_L_W) {       // Cancel
+        boxBulkClear();
+        sfxPlay(SFX_TAP);
+        return;
+      }
+      if (x >= BULK_R_X && x <= BULK_R_X + BULK_R_W) {       // Release (N)
+        if (boxBulkCount() > 0) {
+          boxBulkConfirm = true;
+          sfxPlay(SFX_TAP);
+        } else {
+          sfxPlay(SFX_DENY);
+        }
+        return;
+      }
+    }
+    int idx = boxSlotAt(x, y);
+    if (idx >= 0) {
+      if (party.box[idx].empty()) { sfxPlay(SFX_DENY); return; }
+      boxBulkToggle((uint8_t)idx);
+      sfxPlay(SFX_TAP);
+      return;
+    }
+    return;  // stay safely in bulk mode until Cancel or Release is tapped
+  }
   // The sheet is checked first and is modal in the same way the party's is.
   if (boxDetail) {
     if (releaseConfirm) { monSheetConfirmTap(x, y, true); return; }
@@ -8240,7 +8396,15 @@ void boxTap(int16_t x, int16_t y) {
         return;
       }
       int free = party.firstFree();
-      if (free < 0) { sfxPlay(SFX_DENY); return; }
+      if (free < 0) {
+        // Party is full: take the chosen Box creature to the Party screen to
+        // pick which party member to swap with.
+        boxSel = boxDetail;
+        boxDetail = 0;
+        boxOpen = false;
+        sfxPlay(SFX_TAP);
+        return;
+      }
       party.swapPartyBox((uint8_t)free, boxDetail - 1);
       boxDetail = 0;
       boxSel = 0;
@@ -8257,14 +8421,10 @@ void boxTap(int16_t x, int16_t y) {
     sfxPlay(SFX_TAP);
     return;
   }
-  for (uint8_t i = 0; i < BOX_PER_PAGE; i++) {
-    uint8_t idx = boxPage * BOX_PER_PAGE + i;
-    if (idx >= BOX_SLOTS) break;
-    int cx0 = PARTY_GRID_X + (i % 2) * (PARTY_CELL_W + 10);
-    int cy0 = 88 + (i / 2) * (PARTY_CELL_H + 8);
-    if (x < cx0 || x > cx0 + PARTY_CELL_W || y < cy0 || y > cy0 + PARTY_CELL_H) continue;
+  int idx = boxSlotAt(x, y);
+  if (idx >= 0) {
     if (wildBoxPick) {           // replacing a Box slot with a newly caught wild mon
-      party.boxReplaceAt(idx, wildPendingCatch);
+      party.boxReplaceAt((uint8_t)idx, wildPendingCatch);
       wildBoxPick = false;
       boxOpen = false;
       partyOpen = false;
@@ -8276,23 +8436,16 @@ void boxTap(int16_t x, int16_t y) {
         sfxPlay(SFX_DENY);
         return;
       }
-      party.swapPartyBox(boxSwapFrom - 1, idx);
+      party.swapPartyBox(boxSwapFrom - 1, (uint8_t)idx);
       boxSwapFrom = 0;
       boxSel = 0;
       sfxPlay(SFX_MEDAL);
       return;
     }
-    // Otherwise open its SHEET. It used to go straight to the party, which is a
-    // lot to happen from one tap and left nowhere to put RELEASE; the sheet
-    // offers TO PARTY explicitly and shows what you are about to move.
+    // Always open the detail sheet (offers TO PARTY/RAISE and RELEASE for every
+    // Box creature, whether wild or egg-hatched and even when the party is full).
     if (party.box[idx].empty()) { sfxPlay(SFX_DENY); return; }
-    if (party.firstFree() < 0 && !party.box[idx].isWildUntrained()) {
-      boxSel = idx + 1;          // party is full: go choose who steps out
-      boxOpen = false;
-      sfxPlay(SFX_TAP);
-      return;
-    }
-    boxDetail = idx + 1;
+    boxDetail = (uint8_t)idx + 1;
     releaseConfirm = false;
     sfxPlay(SFX_TAP);
     return;
@@ -8308,6 +8461,7 @@ void boxTap(int16_t x, int16_t y) {
   boxSwapFrom = 0;
   boxDetail = 0;
   releaseConfirm = false;
+  boxBulkClear();
 }
 
 // ---------- party ----------
@@ -8622,6 +8776,16 @@ void drawCeremony() {
   drawPmdActZ(pmd, act, x, y, now, true, false, 5, PET_ZOOM, PET_MAX_PX);
   if (pet.showHeart())                     // big heart following the creature
     drawMap(SPR_HEART, 32, x + 50, y - 190, 2, false);
+  // Show "<name> joined the party!" during the goodbye ceremony (never over the
+  // new egg afterwards). Early retire is not banked, so it is omitted there.
+  if (t >= 0.45f && !pet.retireIsEarly() && pet.speciesId >= 1 && pet.speciesId <= DEX_COUNT) {
+    const char *nm = pet.nick[0] ? pet.nick : DEX_TBL[pet.speciesId].name;
+    char jb[44];
+    snprintf(jb, sizeof(jb), T(S_PARTY_JOINED), nm);
+    gfx->fillRoundRect(68, 344, 330, 44, 14, UI_BAR_OK);
+    gfx->drawRoundRect(68, 344, 330, 44, 14, UI_INK);
+    uiTextFit(UIF_SMALL, CX, 372, jb, UI_WHITE, 1, 310);
+  }
 }
 
 // decision dialog (2 stacked buttons): evolve/keep or farewell/stay together

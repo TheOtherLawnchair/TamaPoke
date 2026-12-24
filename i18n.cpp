@@ -56,7 +56,8 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "Pokemon salvaje huyo!", "Un %s salvaje aparecio!", "Caja llena! Sustituir o soltar?", "Elige un mon de la Caja",
     "CRIAR DE CAJA", "CRIAR", "SALVAJE",
     "REGIONES SALVAJES", "toca regiones para activar", "LIDER",
-    "ELIGE FORMA", "NUEVO", },
+    "ELIGE FORMA", "NUEVO",
+    "CANCELAR", "SOLTAR (%u)", "SOLTAR %u?", "toca para elegir, desliza", },
   // ---------------- EN ----------------
   {
     "Evolving!", "Yum yum!", "It likes it!", "It's hungry!", "Needs a bath!",
@@ -107,7 +108,8 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "Wild Pokemon fled!", "Wild %s appeared!", "Box full! Replace or let go?", "Pick a Box mon to replace",
     "RAISE FROM BOX", "RAISE", "WILD",
     "WILD REGIONS", "tap regions to toggle", "LEAD",
-    "CHOOSE FORM", "NEW", },
+    "CHOOSE FORM", "NEW",
+    "CANCEL", "RELEASE (%u)", "RELEASE %u?", "tap to select, swipe pages", },
   // ---------------- FR ----------------
   {
     "Il evolue!", "Miam miam!", "Il aime ca!", "Il a faim!", "Besoin d'un bain!",
@@ -157,7 +159,8 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "Pokemon sauvage enfui!", "%s sauvage apparait!", "Boite pleine! Remplacer?", "Choisis un mon de la Boite",
     "ELEVER DE BOITE", "ELEVER", "SAUVAGE",
     "REGIONS SAUVAGES", "touche pour activer", "CHEF",
-    "CHOISIR FORME", "NOUV", },
+    "CHOISIR FORME", "NOUV",
+    "ANNULER", "RELACHER (%u)", "RELACHER %u?", "touche, glisse les pages", },
   // ---------------- DE ----------------
   {
     "Entwickelt sich!", "Mampf mampf!", "Gefaellt ihm!", "Hat Hunger!", "Braucht ein Bad!",
@@ -207,7 +210,8 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "Wildes Pokemon floh!", "Wildes %s erscheint!", "Box voll! Ersetzen oder los?", "Waehle ein Box-Mon",
     "AUS BOX ZIEHEN", "AUFZIEHEN", "WILD",
     "WILDE REGIONEN", "tippen zum umschalten", "START",
-    "FORM WAHLEN", "NEU", },
+    "FORM WAHLEN", "NEU",
+    "ABBRUCH", "FREIL. (%u)", "%u FREILASSEN?", "tippen, wischen f. Seiten", },
   // ---------------- IT ----------------
   {
     "Si evolve!", "Gnam gnam!", "Gli piace!", "Ha fame!", "Vuole un bagno!",
@@ -257,7 +261,8 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "Pokemon selvatico fuggito!", "Appare %s selvatico!", "Box pieno! Sostituire?", "Scegli un mon dal Box",
     "ALLEVA DAL BOX", "ALLEVA", "SELVATICO",
     "REGIONI SELVATICHE", "tocca per attivare", "PRIMO",
-    "SCEGLI FORMA", "NUOVO", },
+    "SCEGLI FORMA", "NUOVO",
+    "ANNULLA", "LIBERA (%u)", "LIBERARE %u?", "tocca, scorri le pagine", },
   // ---------------- PT ----------------
   {
     "Evoluindo!", "Nham nham!", "Ele gosta!", "Esta com fome!", "Precisa de banho!",
@@ -307,7 +312,8 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "Pokemon selvagem fugiu!", "%s selvagem apareceu!", "Caixa cheia! Substituir?", "Escolha um mon da Caixa",
     "CRIAR DA CAIXA", "CRIAR", "SELVAGEM",
     "REGIOES SELVAGENS", "toque para alternar", "LIDER",
-    "ESCOLHA FORMA", "NOVO", },
+    "ESCOLHA FORMA", "NOVO",
+    "CANCELAR", "SOLTAR (%u)", "SOLTAR %u?", "toque, deslize paginas", },
   // ---------------- ZH (simplified) ----------------
   // The only rows allowed non-ASCII: glyphs come from cjkfont.h (tools/gen_cjk.py).
   {
@@ -359,7 +365,8 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "野生宝可梦逃走了!", "野生的%s出现了!", "箱子已满! 替换还是放弃?", "选择要替换的箱子伙伴",
     "从箱子培育", "培育", "野生",
     "野生地区", "点击地区切换开关", "首发",
-    "选择进化", "新", },
+    "选择进化", "新",
+    "取消", "放生 (%u)", "放生 %u只?", "点击选择，滑动翻页", },
   // ---------------- KO ----------------
   {
     "진화 중!", "냠냠!", "좋아해요!", "배고파요!", "목욕이 필요해요!",
@@ -410,7 +417,8 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "야생 포켓몬이 도망쳤다!", "야생 %s 출현!", "박스 가득! 교체할까요?", "교체할 박스 포켓몬 선택",
     "박스에서 키우기", "키우기", "야생",
     "야생 지역", "지역을 눌러 선택", "선두",
-    "진화 선택", "신규", },
+    "진화 선택", "신규",
+    "취소", "놓아주기 (%u)", "%u마리 놓아줄까?", "터치로 선택, 밀어서 이동", },
 };
 
 // Medal names in their three lengths [language][medal].

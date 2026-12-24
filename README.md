@@ -3,7 +3,7 @@
 [![Flash in browser](https://img.shields.io/badge/flash-in%20browser-FF6B00?logo=googlechrome&logoColor=white)](https://theotherlawnchair.github.io/TamaPoke/web/)
 [![MakerWorld](https://img.shields.io/badge/MakerWorld-3D%20case-00AE42?logo=bambulab&logoColor=white)](https://makerworld.com/es/models/2937822-tamapoke-a-pokemon-pokeball-tamagotchi)
 ![Board](https://img.shields.io/badge/board-ESP32--S3%20round%20AMOLED-E7352C?logo=espressif&logoColor=white)
-![Firmware](https://img.shields.io/badge/firmware-v3.40-8A2BE2)
+![Firmware](https://img.shields.io/badge/firmware-v3.41-8A2BE2)
 ![Code](https://img.shields.io/badge/code-MIT-blue)
 ![Languages](https://img.shields.io/badge/languages-8-FFCB05)
 [![Stars](https://img.shields.io/github/stars/TheOtherLawnchair/TamaPoke?style=flat&logo=github&color=yellow)](https://github.com/TheOtherLawnchair/TamaPoke/stargazers)
@@ -44,6 +44,9 @@ Compared to upstream [`crenberries428/TamaPoke`](https://github.com/crenberries4
   - Removed the side and bottom swipe-hint chevrons and Pokéball/diamond subicons so the animated biome scenery shines uninterrupted (all swipe gestures still work identically).
   - Inside the hamburger menu, replaced the redundant **Stats** button with a live **battery status header** (color-coded icon, charging bolt, and percentage) and removed the scary red **RETIRE** button from below Settings (long-pressing the creature for 3 seconds still brings up release/retire safely).
   - Updated the **Party** screen footer to match every other menu (`tap: back` instead of a non-responsive `CLOSE` box), with tapping anywhere outside the slots or `BOX` button reliably backing out.
+  - Reordered **Settings** pages to **Volume → Brightness → Wild Regions → Language → Time → About** so daily toggles come first.
+  - Added **Box Bulk Release Mode** (hold any occupied Box slot for ~1.5 s to toggle multi-select across Box pages with bottom **Cancel** and **Release (N)** buttons) and ensured every Box Pokémon (egg-hatched or wild, even with a full 6/6 party) opens its detail sheet with **Release**.
+  - Moved the `"joined the party!"` banner into the farewell/release ceremony itself so it never blocks or obscures the waiting egg screen afterwards.
 - **Endless escalating Speed Dodge Run:**
   - Replaced the short 15-second timed dodge run with an **endless 3-heart arcade run** where boulder speed (`1.0x` → `2.7x`), spawn rate, and double-rock density climb smoothly the further you get.
   - Added **golden bonus orbs (`+5 pts`)** in open lanes for risk-reward weaving, anti-teleport fairness on consecutive double-rock rows, snappier lane switching, and a `0.9 s` post-hit invulnerability window so you can reposition instead of getting combo-hit.
@@ -55,7 +58,7 @@ Compared to upstream [`crenberries428/TamaPoke`](https://github.com/crenberries4
   - **Wild Battles, Catching & Box-to-Active Raising:** Tapping an active wild Pokémon starts a turn-based wild battle (`-10 ENE`, or `-15 ENE` in Hostile biomes) with a **`BALL`** action opening a Poké / Great / Ultra / Master Ball picker, animated throw arc, 1–3 shake wobbles, and latched capture ball. KO wins award `+1–2` stat training + a guaranteed `+1 Poké Ball` (plus a 15% chance for `+1 Great Ball` on Rare wild KOs). Caught wild Pokémon are stored in the **Box** at Level 1 with `0` training and fresh standard IVs (`8–31`, shiny floor `20`), and can be chosen via **`RAISE FROM BOX`** whenever a new egg waits (while retired pets remain strictly frozen).
   - **Rebalanced Poké Ball Economy & Visual Reward Badges:** Existing and new saves start with **5 Poké Balls** and earn balls across daily first care (`+4`), guaranteed wild KOs, 3-hour wellbeing Pickup, daily minigame variety & `+18` cap runs, Gyms, Elite Four/Champions, per-pet medals, evolutions, proper Farewells, streak milestones, and every 50 Pokédex registrations — with context-aware inline badges on result screens and floating home-screen reward pills. See [Wild Encounters, Biome Exploration & Poké Balls](#wild-encounters-biome-exploration--poké-balls) below for the exact numbers.
 - **Browser Web Installer & Built-in Assets:**
-  - Live one-click browser installer at **[`https://theotherlawnchair.github.io/TamaPoke/web/`](https://theotherlawnchair.github.io/TamaPoke/web/)** (flashes our `v3.40` firmware without erasing existing saves, and uploads any of the 7 PMD SpriteCollab region sprite packs to the microSD over Web Serial).
+  - Live one-click browser installer at **[`https://theotherlawnchair.github.io/TamaPoke/web/`](https://theotherlawnchair.github.io/TamaPoke/web/)** (flashes our `v3.41` firmware without erasing existing saves, and uploads any of the 7 PMD SpriteCollab region sprite packs to the microSD over Web Serial).
   - **What's built into the firmware vs. microSD:** Game Boy chiptune music (`music.h` + `gbsynth.cpp`), Pokémon cries (`cries.h`), all 7 animated biome backgrounds (`drawScene`), battle backgrounds (`backs.h`), gym badges (`badges.h`), trainer avatars (`avatars.h`), and fonts (`uifont.h`, `cjkfont.h`) are **all compiled directly into the firmware**. Only the animated PMD SpriteCollab Pokémon sprites (`web/sprites-*.pak`, unmodified TPK2 format) are loaded onto the microSD card.
 
 ## Screens
@@ -153,7 +156,7 @@ what unlocks them (see [the numbers](#jukebox-songs-and-listening)).
 
 ### Settings
 
-Tap the name, then **Settings**. It is six swipeable pages (Time, Volume, Brightness, Language, Wild Regions, About); swipe
+Tap the name, then **Settings**. It is six swipeable pages (Volume, Brightness, Wild Regions, Language, Time, About); swipe
 left/right to move between them, and the dots show where you are. Only the clock
 needs **OK** to apply; sound, brightness, language, and wild region toggles take effect the moment you
 touch them.
@@ -308,7 +311,7 @@ Open **☰ → Explore** to travel to any of the 7 biomes (**−10 ENE**; **Retu
 
 #### Wild battles, catching & Box-to-Active raising
 - **Wild battles:** Tap the wild Pokémon on screen to fight (level `clamp(pet.level + rand(-4..+2), 1, 75)` with legal level-up moves and the classic Wild Battle theme). Choose **`BALL`** in wild battles to pick a ball; catch chance is:
-  `base (0.50 Common / 0.18 Rare) × HP factor (1.0–3.0×) × Status (2.0× Sleep/Freeze, 1.5× Para/Burn/Poison) × Ball (1.0× / 1.5× / 2.0×)`, clamped to `[5%, 95%]` (**Master Ball = 100%**).
+  `base (0.20 Common / 0.06 Rare) × HP factor (1.0–3.0×) × Status (2.0× Sleep/Freeze, 1.5× Para/Burn/Poison) × Ball (1.0× Poké / 2.0× Great / 3.5× Ultra)`, clamped to `[3%, 95%]` (**Master Ball = 100%**).
 - **KO & loss outcomes:** Winning by KO grants **+1–2 training points** in the foe's highest base stat (or a random non-maxed trainable stat if HP is highest, clamped to IV ceiling), a **guaranteed `+1 Poké Ball`**, and a **15% chance** for `+1 Great Ball` on **Rare** wild KOs (displayed inline on the victory screen). Losing costs **−10 JOY / −10 ENE** and the wild Pokémon flees.
 - **Box-to-Active raising:** Caught wild Pokémon register in the Pokédex (normal/shiny separately), roll standard IVs (`8–31`, shiny floor `20`, no streak/bond bonus), start at **Lv. 1** with **0 training**, and go into the **Box** (if full, prompts to replace a Box slot or let it go—never silently overwrites). Whenever a new egg is waiting (after your first starter), tap **`RAISE FROM BOX`** (or open its Box detail sheet and tap **`RAISE`**) to raise that wild base form from Level 1 as your new companion. Retired pets remain strictly frozen.
 
@@ -318,8 +321,8 @@ New and migrated saves start with **5 Poké Balls** (and `0` Great / Ultra / Mas
 | Ball | Mult | Cap | How to earn |
 |---|:---:|:---:|---|
 | **Poké Ball** | `1.0×` | 30 | `+4` daily first care · `+1` guaranteed on every wild KO · `+1` wellbeing Pickup every 3 healthy hours *(max 4/day)* · `+1` daily minigame variety bonus per game with `≥ 9` training pts *(Bag / Dodge / Brace, max 3/day)* · `+2` Easy Gym win *(shared 2/day Gym cap)* · `+2` per active-pet Medal · `+3` on Evolution |
-| **Great Ball** | `1.5×` | 15 | `+1` Easy E4/Champion or Hard Gym win *(shared 2/day Gym cap)* · `+1` once/day hitting the `+18` training cap in any minigame *(stacks with variety bonus)* · `+1` on Evolution · `15%` chance on Rare wild KO |
-| **Ultra Ball** | `2.0×` | 10 | `+2` proper Farewell · `+2` on 7-day Streak milestones · `+1` Hard Champion clear *(once/day)* |
+| **Great Ball** | `2.0×` | 15 | `+1` Easy E4/Champion or Hard Gym win *(shared 2/day Gym cap)* · `+1` once/day hitting the `+18` training cap in any minigame *(stacks with variety bonus)* · `+1` on Evolution · `15%` chance on Rare wild KO |
+| **Ultra Ball** | `3.5×` | 10 | `+2` proper Farewell · `+2` on 7-day Streak milestones · `+1` Hard Champion clear *(once/day)* |
 | **Master Ball** | 100% | 3 | **One-time milestones:** first Hard Champion clear per region · 30-day Streak · every 50 Pokédex registrations |
 
 ### Eggs & who you get (spawn odds)
@@ -380,11 +383,8 @@ brings ELECTIVIRE, MAGMORTAR and RHYPERIOR waiting on exactly the same thing.
 - A **runaway does not join.** It's the one ending with a cost, and letting a
   neglected pet come back on the team would remove it. **Neither does an early
   retire** — see "Retiring a creature early" below.
-- **Letting one go for good.** Tap a party or box slot to open its sheet;
-  **RELEASE** removes that creature permanently. It asks first, every time, and
-  the creature does not fall through into the box — this is the one way to free
-  a slot without something taking its place. A box slot now opens the same sheet
-  rather than jumping straight into the party, and **TO PARTY** does that.
+- **Letting one go for good (single & bulk).** Tap any party or box slot (egg-hatched or wild, even when your party is full) to open its sheet;
+  **RELEASE** removes that creature permanently after confirmation. In the **Box**, hold down any occupied slot (~1.5 s) to enter **Bulk Release Mode**: swipe across Box pages, tap to toggle additional Pokémon, then tap **Release (N)** (with confirmation) or **Cancel**. A box slot's sheet also offers **TO PARTY** (moving into a free slot or picking a swap if your party is full) or **RAISE** for wild-caught base forms.
 - With a full party you're taken straight to the party screen to pick who the
   newcomer replaces — or to let it go. Nothing is ever overwritten silently.
 - *(Gym battles, which is what the party is for: on the roadmap.)*

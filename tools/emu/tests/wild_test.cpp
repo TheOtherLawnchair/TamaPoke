@@ -268,18 +268,25 @@ int main() {
   // 5. Catch Probability Math, Ball Economy Limits & Box-to-Active Raising
   // =========================================================================
   {
-    // Common (Pidgey #16), full HP, no status, Poke Ball = 0.50
-    ck(nearF(calcWildCatchProb(16, 100, 100, AIL_NONE, BALL_POKE), 0.50f),
-       "catch prob: Common full HP Poke Ball = 0.50");
-    // Rare (Dratini #147), full HP, no status, Poke Ball = 0.18
-    ck(nearF(calcWildCatchProb(147, 100, 100, AIL_NONE, BALL_POKE), 0.18f),
-       "catch prob: Rare full HP Poke Ball = 0.18");
-    // Rare, 50% HP (2.0x), Sleep (2.0x), Great Ball (1.5x) = 0.18 * 2 * 2 * 1.5 = 1.08 -> clamped 0.95
-    ck(nearF(calcWildCatchProb(147, 50, 100, AIL_SLEEP, BALL_GREAT), 0.95f),
+    // Option 2 catch curve: Common 0.20 / Rare 0.06, Ball 1.0x / 2.0x / 3.5x, clamp 0.03..0.95
+    // Common (Pidgey #16), full HP, no status, Poke Ball = 0.20
+    ck(nearF(calcWildCatchProb(16, 100, 100, AIL_NONE, BALL_POKE), 0.20f),
+       "catch prob: Common full HP Poke Ball = 0.20");
+    // Common, 25% HP (2.5x), no status, Great Ball (2.0x) = 0.20 * 2.5 * 2.0 = 1.00 -> clamped 0.95
+    ck(nearF(calcWildCatchProb(16, 25, 100, AIL_NONE, BALL_GREAT), 0.95f),
+       "catch prob: Common 25% HP Great Ball clamps to 0.95");
+    // Rare (Dratini #147), full HP, no status, Poke Ball = 0.06
+    ck(nearF(calcWildCatchProb(147, 100, 100, AIL_NONE, BALL_POKE), 0.06f),
+       "catch prob: Rare full HP Poke Ball = 0.06");
+    // Rare, 10% HP (2.8x), no status, Ultra Ball (3.5x) = 0.06 * 2.8 * 3.5 = 0.588
+    ck(nearF(calcWildCatchProb(147, 10, 100, AIL_NONE, BALL_ULTRA), 0.588f),
+       "catch prob: Rare 10% HP Ultra Ball = 0.588");
+    // Rare, 10% HP (2.8x), Sleep (2.0x), Ultra Ball (3.5x) = 1.176 -> clamped 0.95
+    ck(nearF(calcWildCatchProb(147, 10, 100, AIL_SLEEP, BALL_ULTRA), 0.95f),
        "catch prob: non-Master high roll clamps to 0.95");
-    // Rare, 50% HP (2.0x), Para (1.5x), Poke Ball (1.0x) = 0.18 * 2 * 1.5 * 1.0 = 0.54
-    ck(nearF(calcWildCatchProb(147, 50, 100, AIL_PARA, BALL_POKE), 0.54f),
-       "catch prob: status 1.5x (Para) + 50% HP 2.0x = 0.54");
+    // Rare, 50% HP (2.0x), Para (1.5x), Great Ball (2.0x) = 0.06 * 2 * 1.5 * 2.0 = 0.36
+    ck(nearF(calcWildCatchProb(147, 50, 100, AIL_PARA, BALL_GREAT), 0.36f),
+       "catch prob: Rare 50% HP + Para (1.5x) + Great Ball (2.0x) = 0.36");
     // Master Ball = guaranteed 1.0
     ck(nearF(calcWildCatchProb(147, 100, 100, AIL_NONE, BALL_MASTER), 1.0f),
        "catch prob: Master Ball is guaranteed 100%");

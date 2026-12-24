@@ -1755,8 +1755,10 @@ uint8_t biomeAffinity(int16_t dex, uint8_t biome) {
 float calcWildCatchProb(int16_t dex, uint16_t curHp, uint16_t maxHp,
                         uint8_t ailment, uint8_t ballType) {
   if (ballType == BALL_MASTER) return 1.0f;
+  // Option 2 catch curve: Common 0.20 / Rare 0.06 with steeper ball tiers
+  // (Poke 1.0x, Great 2.0x, Ultra 3.5x), HP 1.0x..3.0x, Status 1.5x/2.0x.
   float base = (dex >= 1 && dex <= DEX_COUNT && DEX_TBL[dex].rarity == R_RARO)
-                   ? 0.18f : 0.50f;
+                   ? 0.06f : 0.20f;
   float hpFrac = 1.0f;
   if (maxHp > 0) {
     hpFrac = (float)(curHp > maxHp ? maxHp : curHp) / (float)maxHp;
@@ -1768,10 +1770,10 @@ float calcWildCatchProb(int16_t dex, uint16_t curHp, uint16_t maxHp,
   else if (ailment == AIL_PARA || ailment == AIL_BURN || ailment == AIL_POISON)
     statusFactor = 1.5f;
   float ballFactor = 1.0f;
-  if (ballType == BALL_GREAT) ballFactor = 1.5f;
-  else if (ballType == BALL_ULTRA) ballFactor = 2.0f;
+  if (ballType == BALL_GREAT) ballFactor = 2.0f;
+  else if (ballType == BALL_ULTRA) ballFactor = 3.5f;
   float p = base * hpFactor * statusFactor * ballFactor;
-  if (p < 0.05f) p = 0.05f;
+  if (p < 0.03f) p = 0.03f;
   if (p > 0.95f) p = 0.95f;
   return p;
 }
