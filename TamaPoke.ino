@@ -36,10 +36,12 @@
 #include "logo.h"
 #include "uifont.h"
 #include "audio.h"
+#include "ota.h"
+#include "qr.h"
 
 // Version del firmware. Subir este numero en cada release (y manifest.json para
 // el instalador web). Se muestra en la pantalla de ajustes y por serie al arrancar.
-#define FW_VERSION "3.41"
+#define FW_VERSION "3.42"
 #define PET_CRY_GAP_MS 6000  // minimum time between cries from petting
 
 Arduino_DataBus *bus = new Arduino_ESP32QSPI(
@@ -229,10 +231,14 @@ char partyBannerName[14] = "";
 
 bool clockOpen = false;       // pantalla de ajuste de hora (deslizar abajo)
 int clockH = 12, clockM = 0;  // hora en edicion
-// settings pages, swiped left/right: Volume, Brightness, Wild Regions, Language, Time, About
-enum { SET_VOLUME, SET_BRIGHT, SET_WILD, SET_LANG, SET_TIME, SET_ABOUT, SET_PAGES };
+// settings pages, swiped left/right: Volume, Brightness, Wild Regions, Language, Time, Wi-Fi, About
+enum { SET_VOLUME, SET_BRIGHT, SET_WILD, SET_LANG, SET_TIME, SET_WIFI, SET_ABOUT, SET_PAGES };
 uint8_t gBright = 7;           // screen brightness 1..10, saved under "bri"
 uint8_t settingsPage = 0;
+bool wifiPortalOpen = false;
+bool wifiSavedNotice = false;
+#define OTA_QUIET_MAGIC 0x4F544151UL
+RTC_NOINIT_ATTR uint32_t gOtaQuietMagic;
 
 // bath scene: foam over the creature, cleaned up when it bursts
 uint32_t bathUntil = 0;
@@ -300,7 +306,7 @@ enum : uint8_t {
   SCR_STARTER = 0, SCR_REGION, SCR_GALLERY, SCR_DEXPICK, SCR_MOVEPICK, SCR_BOX,
   SCR_PARTY, SCR_KEYBOARD, SCR_CARD, SCR_PLAYER, SCR_CLOCK, SCR_GYM, SCR_GYMPICK,
   SCR_LAN, SCR_PICK, SCR_BATTLE, SCR_WIN, SCR_LEARN, SCR_TRAIN, SCR_MENU,
-  SCR_GAME, SCR_JUKEBOX, SCR_EXPLORE, SCR_EVOPICK, SCR_MAIN, SCR_COUNT
+  SCR_GAME, SCR_JUKEBOX, SCR_EXPLORE, SCR_EVOPICK, SCR_WIFIPORTAL, SCR_MAIN, SCR_COUNT
 };
 extern const char *const SCREEN_NAME[SCR_COUNT];   // const is internal linkage in C++
 
@@ -333,6 +339,9 @@ void exploreTap(int16_t x, int16_t y);
 void renderEvoPick();
 void evoPickTap(int16_t x, int16_t y);
 void evoPickSwipe(int dir);
+void renderWifiPortal();
+void wifiPortalTap(int16_t x, int16_t y);
+void performOtaCheck(bool autoMode);
 uint8_t pickResolvedLead();
 void startWildBattle();
 void drawMiniBall(int cx, int cy, int r, uint8_t type);
@@ -351,7 +360,7 @@ const char *const SCREEN_NAME[SCR_COUNT] = {
   "starter", "region", "gallery", "dexpick", "movepick", "box",
   "party", "keyboard", "card", "player", "clock", "gym", "gympick",
   "lan", "pick", "battle", "win", "learn", "train", "menu",
-  "minigame", "jukebox", "explore", "evopick", "main"
+  "minigame", "jukebox", "explore", "evopick", "wifiportal", "main"
 };
 
 // Badge art for a region, or nullptr when that region has none yet.
@@ -829,14 +838,21 @@ void setup() {
     bp.end();
     if (gBright < 1 || gBright > 10) gBright = 7;
   }
-  panel->setBrightness(gBright * 255 / 10);
-
   const int bootReason = (int)esp_reset_reason();
+  const bool quietOtaBoot = (gOtaQuietMagic == OTA_QUIET_MAGIC && bootReason == ESP_RST_SW);
+  gOtaQuietMagic = 0;
+  if (quietOtaBoot) {
+    screenOff = true;
+    panel->setBrightness(0);
+  } else {
+    panel->setBrightness(gBright * 255 / 10);
+  }
+
   const bool crashed = (bootReason == ESP_RST_PANIC || bootReason == ESP_RST_INT_WDT ||
                         bootReason == ESP_RST_TASK_WDT || bootReason == ESP_RST_WDT ||
                         bootReason == ESP_RST_BROWNOUT);
   const uint32_t splashAt = millis();
-  if (!crashed) drawSplash();
+  if (!crashed && !quietOtaBoot) drawSplash();
 
   touch.setPins(TP_RESET, TP_INT);
   bool touchOk = false;
@@ -870,13 +886,16 @@ void setup() {
     Serial.println("RTC has no time: seeded, no offline progression this time");
   }
   pet.syncClock(e);
+  otaLoad();
+  if (quietOtaBoot) pet.setScreenOff(true);
 
-  audioBegin();  // ES8311 + I2S + amplifier (plays a boot jingle)
+  audioBegin(!quietOtaBoot);  // ES8311 + I2S + amplifier (skip jingle on 3 AM silent OTA boot)
+  otaMarkBootValid();
 
   lastInteract = millis();
 
   // hold the splash for its full time even if setup() finished sooner
-  if (!crashed) {
+  if (!crashed && !quietOtaBoot) {
     uint32_t used = millis() - splashAt;
     if (used < SPLASH_MS) delay(SPLASH_MS - used);
   }
@@ -999,12 +1018,34 @@ void loop() {
     pet.flushSave();
   }
 
+  // Phone Wi-Fi setup captive portal polling
+  if (wifiPortalOpen) {
+    otaPortalPoll();
+    lastInteract = now;  // keep QR code bright while scanning
+    if (otaPortalSaved()) {
+      wifiPortalOpen = false;
+      wifiSavedNotice = true;
+      gOta.lastStatus = OTA_IDLE;
+      sfxPlay(SFX_MEDAL);
+    }
+  }
+
   // records the real time every 30 s (persisted on every game save)
   static uint32_t lastClock = 0;
   if (now - lastClock > 30000) {
     lastClock = now;
     uint32_t e = rtcEpoch();
     if (e) pet.lastSeenEpoch = e;
+    // Automatic 3:00 AM OTA update check (spins Wi-Fi up briefly, then straight back off).
+    if (!wifiPortalOpen && !lanOpen) {
+      bool safeScr = screenOff || (uiCurrentScreen() == SCR_MAIN &&
+                                   !pet.ceremony && !pet.evolving() &&
+                                   !choiceKind && !confirmUntil && !wildBoxFull);
+      if (otaCanAutoCheck(gOta.autoOta, gOta.ssid, e, gOta.lastCheckDay,
+                          batPercent(), usbPresent() || batCharging(), safeScr)) {
+        performOtaCheck(true);
+      }
+    }
   }
 
   // health heartbeat every 5 min (for the soak test; discarded when no monitor)
@@ -1260,6 +1301,27 @@ void handleSerial() {
   } else if (line == "HOME") {
     bool ok = pet.returnHome(rtcEpoch());
     Serial.printf("home ok=%d biome=%u\n", ok ? 1 : 0, (unsigned)pet.activeBiome());
+    Serial.println("DONE");
+  } else if (line == "WIFI CLEAR") {
+    otaClearWifi();
+    Serial.println("wifi cleared");
+    Serial.println("DONE");
+  } else if (line.startsWith("WIFI ")) {
+    String rest = line.substring(5);
+    int sp = rest.indexOf(' ');
+    String ssid = (sp >= 0) ? rest.substring(0, sp) : rest;
+    String pass = (sp >= 0) ? rest.substring(sp + 1) : "";
+    ssid.trim();
+    if (ssid.length() > 0) {
+      otaSaveWifi(ssid.c_str(), pass.c_str(), true);
+      Serial.printf("wifi ssid=%s auto=%d\n", gOta.ssid, gOta.autoOta ? 1 : 0);
+    } else {
+      Serial.println("usage: WIFI <ssid> [password] | WIFI CLEAR");
+    }
+    Serial.println("DONE");
+  } else if (line == "OTACHECK") {
+    performOtaCheck(false);
+    Serial.printf("ota status=%u ver=%s\n", (unsigned)gOta.lastStatus, gOta.lastVer);
     Serial.println("DONE");
   } else if (line.startsWith("BALLS ")) {
     int bp = 0, bg = 0, bu = 0, bm = 0;
@@ -1559,6 +1621,7 @@ void openClock();  // prototype
 
 void onSwipeV(int dir) {
   if (pet.awaitingStarter()) return;  // blocked during the starter choice
+  if (wifiPortalOpen) { otaPortalStop(); wifiPortalOpen = false; sfxPlay(SFX_TAP); return; }
   if (uiCurrentScreen() == SCR_DEXPICK || uiCurrentScreen() == SCR_GYMPICK)
     return;                 // on the chooser, vertical does nothing: pick a row
   if (menuOpen) { menuOpen = false; return; }   // any swipe closes the menu
@@ -1900,6 +1963,7 @@ void onSwipe(int dir) {
   // screen by closing it is the bug this project shipped four times.
   if (rpickSwipe(dir)) return;
   if (pet.awaitingStarter()) return;  // blocked during the starter choice
+  if (wifiPortalOpen) return;         // keep QR steady; Cancel or vertical swipe exits
   if (menuOpen) { menuOpen = false; return; }   // any swipe closes the menu
   if (exploreOpen) { exploreOpen = false; return; }
   if (evoPickOpen) { evoPickSwipe(dir); return; }
@@ -2052,6 +2116,10 @@ void onTap(int16_t x, int16_t y) {
   }
   if (evoPickOpen) {
     evoPickTap(x, y);
+    return;
+  }
+  if (wifiPortalOpen) {
+    wifiPortalTap(x, y);
     return;
   }
   if (playerOpen) {
@@ -4028,7 +4096,8 @@ uint8_t uiCurrentScreen() {
   if (kbOpen) return SCR_KEYBOARD;
   if (cardOpen) return SCR_CARD;
   if (playerOpen) return SCR_PLAYER;
-  if (clockOpen) return SCR_CLOCK;
+  if (clockOpen) return wifiPortalOpen ? SCR_WIFIPORTAL : SCR_CLOCK;
+  if (wifiPortalOpen) return SCR_WIFIPORTAL;
   if (btlWinUntil) return SCR_WIN;
   if (battleOpen) return SCR_BATTLE;
   if (pickOpen) return SCR_PICK;
@@ -4137,6 +4206,10 @@ void render() {
   }
   if (kbOpen) {
     renderKeyboard();
+    return;
+  }
+  if (wifiPortalOpen) {
+    renderWifiPortal();
     return;
   }
   if (clockOpen) {
@@ -5124,6 +5197,43 @@ void renderClock() {
     langCell(7, hx, hy);
     uiTextFit(UIF_TINY, hx + LANG_CELL_W / 2, hy + LANG_CELL_H / 2 + 5,
               T(S_WILD_REG_HINT), UI_TRACK_TEXT, 1, LANG_CELL_W - 8);
+  } else if (settingsPage == SET_WIFI) {
+    settingsTitle(T(S_SET_WIFI));
+    char sline[44];
+    if (gOta.ssid[0]) snprintf(sline, sizeof(sline), "Wi-Fi: %s", gOta.ssid);
+    else snprintf(sline, sizeof(sline), "Wi-Fi: %s", T(S_WIFI_NONE));
+    uiTextFit(UIF_SMALL, CX, 110, sline, gOta.ssid[0] ? UI_INK : UI_TRACK_TEXT, 1, 320);
+
+    // Status line (saved / up to date / low battery / error)
+    const char *stMsg = nullptr;
+    uint16_t stCol = UI_TRACK_TEXT;
+    if (wifiSavedNotice) { stMsg = T(S_WIFI_SAVED); stCol = UI_BAR_OK; }
+    else if (gOta.lastStatus == OTA_UP_TO_DATE) { stMsg = T(S_OTA_UPTODATE); stCol = UI_BAR_OK; }
+    else if (gOta.lastStatus == OTA_ERR_LOWBAT) { stMsg = T(S_OTA_LOWBAT); stCol = UI_BAR_WARN; }
+    else if (gOta.lastStatus == OTA_ERR_WIFI || gOta.lastStatus == OTA_ERR_NET ||
+             gOta.lastStatus == OTA_ERR_FLASH) { stMsg = T(S_OTA_ERR); stCol = UI_BAR_BAD; }
+    if (stMsg) uiTextFit(UIF_TINY, CX, 136, stMsg, stCol, 1, 300);
+
+    // Auto-OTA checkbox row (x=73..393, y=156..206)
+    bool autoOn = gOta.autoOta;
+    gfx->fillRoundRect(73, 156, 320, 50, 12, autoOn ? UI_BAR_OK : UI_WHITE);
+    gfx->drawRoundRect(73, 156, 320, 50, 12, UI_INK);
+    uint16_t afg = autoOn ? UI_BG_DAY : UI_INK;
+    gfx->drawRect(89, 172, 18, 18, afg);
+    if (autoOn) gfx->fillRect(92, 175, 12, 12, afg);
+    uiTextFit(UIF_SMALL, 118 + 130, 188, T(S_OTA_AUTO), afg, 1, 250);
+
+    // SETUP WI-FI (left: 73..227) & CHECK NOW (right: 239..393), y=224..278
+    gfx->fillRoundRect(73, 224, 154, 54, 12, 0x4C98);
+    gfx->drawRoundRect(73, 224, 154, 54, 12, UI_INK);
+    uiTextFit(UIF_SMALL, 73 + 77, 258, T(S_WIFI_SETUP), UI_WHITE, 1, 142);
+
+    bool canCheck = gOta.ssid[0] != 0;
+    gfx->fillRoundRect(239, 224, 154, 54, 12, canCheck ? UI_BAR_OK : UI_TRACK_TEXT);
+    gfx->drawRoundRect(239, 224, 154, 54, 12, UI_INK);
+    uiTextFit(UIF_SMALL, 239 + 77, 258, T(S_OTA_CHECK), canCheck ? UI_BG_DAY : 0x8410, 1, 142);
+
+    uiTextFit(UIF_TINY, CX, 304, T(S_WIFI_24GHZ), UI_TRACK_TEXT, 1, 280);
   } else {
     settingsTitle(T(S_ABOUT));
     drawLogo(217);
@@ -5239,6 +5349,34 @@ void clockTap(int16_t x, int16_t y) {
       if (x >= cx && x < cx + LANG_CELL_W && y >= cy && y < cy + LANG_CELL_H) {
         if (pet.toggleWildRegion((uint8_t)i)) sfxPlay(SFX_TAP);
         else sfxPlay(SFX_DENY);
+        return;
+      }
+    }
+  } else if (settingsPage == SET_WIFI) {
+    wifiSavedNotice = false;
+    // Auto-OTA checkbox row (73..393, 156..206)
+    if (x >= 73 && x <= 393 && y >= 156 && y <= 206) {
+      otaSetAuto(!gOta.autoOta);
+      sfxPlay(SFX_TAP);
+      return;
+    }
+    // Action buttons (y=224..278)
+    if (y >= 224 && y <= 278) {
+      if (x >= 73 && x <= 227) {            // SETUP WI-FI -> 2-step QR captive portal
+        sfxPlay(SFX_TAP);
+        wifiPortalOpen = true;
+        renderWifiPortal();                 // draw immediately while scanning/starting AP
+        if (!otaPortalStart()) {
+          wifiPortalOpen = false;
+          gOta.lastStatus = OTA_ERR_WIFI;
+          sfxPlay(SFX_DENY);
+        }
+        return;
+      }
+      if (x >= 239 && x <= 393) {           // CHECK NOW
+        if (!gOta.ssid[0]) { sfxPlay(SFX_DENY); return; }
+        sfxPlay(SFX_TAP);
+        performOtaCheck(false);
         return;
       }
     }
@@ -10020,4 +10158,130 @@ void evoPickTap(int16_t x, int16_t y) {
       return;
     }
   }
+}
+
+// ============================================================================
+// Wi-Fi Captive Portal (2-Step Auto-Advancing QR) & Live OTA Progress Overlay
+// ============================================================================
+#define PORTAL_CANCEL_X (CX - 108)
+#define PORTAL_CANCEL_Y 366
+#define PORTAL_CANCEL_W 216
+#define PORTAL_CANCEL_H 46
+
+static void drawQrCode(const QrCode &q, int cx, int topY, int scale) {
+  if (q.size == 0) return;
+  int px = q.size * scale;
+  int pad = 14;
+  int box = px + pad * 2;
+  int bx = cx - box / 2;
+  gfx->fillRoundRect(bx, topY, box, box, 12, UI_WHITE);
+  gfx->drawRoundRect(bx, topY, box, box, 12, UI_INK);
+  int x0 = bx + pad;
+  int y0 = topY + pad;
+  for (int r = 0; r < q.size; r++) {
+    for (int c = 0; c < q.size; c++) {
+      if (q.get(c, r)) gfx->fillRect(x0 + c * scale, y0 + r * scale, scale, scale, INK_K);
+    }
+  }
+}
+
+void renderWifiPortal() {
+  static bool qrBuilt = false;
+  static QrCode qrAp, qrUrl;
+  if (!qrBuilt) {
+    qrEncode(OTA_AP_QR, qrAp);
+    qrEncode(OTA_URL_QR, qrUrl);
+    qrBuilt = true;
+  }
+  bool joined = otaPortalStations() > 0;
+  gfx->fillScreen(UI_BG_DAY);
+  uiTextFit(UIF_SMALL, CX, 56, joined ? T(S_WIFI_OPEN_URL) : T(S_WIFI_SCAN_AP), UI_INK, 1, 300);
+
+  // 25x25 modules * 7 px = 175x175 (+ 14 px quiet zone -> 203x203 centered at y=76..279)
+  drawQrCode(joined ? qrUrl : qrAp, CX, 76, 7);
+
+  uiTextFit(UIF_SMALL, CX, 312, joined ? OTA_URL_QR : OTA_AP_SSID, UI_INK, 1, 300);
+  if (joined) {
+    uiTextFit(UIF_TINY, CX, 338, T(S_WIFI_JOINED), UI_BAR_OK, 1, 280);
+  } else {
+    uiTextFit(UIF_TINY, CX, 338, T(S_WIFI_24GHZ), UI_TRACK_TEXT, 1, 280);
+  }
+
+  gfx->fillRoundRect(PORTAL_CANCEL_X, PORTAL_CANCEL_Y, PORTAL_CANCEL_W, PORTAL_CANCEL_H, 14, UI_TRACK_TEXT);
+  gfx->drawRoundRect(PORTAL_CANCEL_X, PORTAL_CANCEL_Y, PORTAL_CANCEL_W, PORTAL_CANCEL_H, 14, UI_INK);
+  uiTextFit(UIF_SMALL, CX, PORTAL_CANCEL_Y + 30, T(S_CANCEL), UI_INK, 1, PORTAL_CANCEL_W - 20);
+  gfx->flush();
+}
+
+void wifiPortalTap(int16_t x, int16_t y) {
+  if (x >= PORTAL_CANCEL_X && x <= PORTAL_CANCEL_X + PORTAL_CANCEL_W &&
+      y >= PORTAL_CANCEL_Y && y <= PORTAL_CANCEL_Y + PORTAL_CANCEL_H) {
+    otaPortalStop();
+    wifiPortalOpen = false;
+    sfxPlay(SFX_TAP);
+  }
+}
+
+static bool gOtaDrawSilent = false;
+
+static void otaProgressDraw(OtaStatus st, const char *ver, uint8_t pct) {
+  if (gOtaDrawSilent) return;
+  gfx->fillScreen(UI_BG_DAY);
+  char title[32];
+  if (st == OTA_DOWNLOADING && ver && ver[0])
+    snprintf(title, sizeof(title), "%s v%s", T(S_OTA_UPDATING), ver);
+  else if (st == OTA_VERIFYING)
+    snprintf(title, sizeof(title), "%s...", T(S_OTA_UPDATING));
+  else
+    snprintf(title, sizeof(title), "%s...", T(S_OTA_CHECK));
+  uiTextFit(UIF_BIG, CX, 178, title, UI_INK, 1, 340);
+
+  // Progress bar (x=73..393, y=212..240)
+  gfx->fillRoundRect(73, 212, 320, 28, 12, UI_WHITE);
+  gfx->drawRoundRect(73, 212, 320, 28, 12, UI_INK);
+  int fw = (int)((314UL * (uint32_t)(pct > 100 ? 100 : pct)) / 100UL);
+  if (fw > 4) gfx->fillRoundRect(76, 215, fw, 22, 10, UI_BAR_OK);
+
+  char pbuf[16];
+  snprintf(pbuf, sizeof(pbuf), "%u%%", (unsigned)pct);
+  uiText(UIF_SMALL, CX, 272, pbuf, UI_INK, 1);
+  if (st == OTA_DOWNLOADING || st == OTA_VERIFYING) {
+    uiTextFit(UIF_SMALL, CX, 314, T(S_OTA_NOOFF), UI_BAR_BAD, 1, 300);
+  }
+  gfx->flush();
+}
+
+void performOtaCheck(bool autoMode) {
+  uint32_t e = rtcEpoch();
+  if (autoMode && e) otaSetLastCheckDay(e / 86400UL);
+
+  // Flush save before touching Wi-Fi/flash, pause audio, and free sprite RAM
+  // so NetworkClientSecure has plenty of contiguous internal heap for TLS.
+  pet.saveNow();
+  audioMusic(MUS_NONE);
+  pmd.unload();
+  mon.unload();
+  gWildMon.unload();
+  gWildLoadedDex = 0;
+  unloadBiomeResidents();
+
+  gOtaDrawSilent = (autoMode && screenOff);
+  if (!gOtaDrawSilent) lastInteract = millis();
+
+  OtaStatus res = otaRunCheck(FW_VERSION, otaProgressDraw);
+  if (res == OTA_DONE) {
+    if (gOtaDrawSilent) {
+      gOtaQuietMagic = OTA_QUIET_MAGIC;
+    } else {
+      otaProgressDraw(OTA_VERIFYING, gOta.lastVer, 100);
+      delay(600);
+    }
+    ESP.restart();
+    return;
+  }
+
+  // Reload active sprites after check finishes (no update or error)
+  monFor = -2;
+  ensureMon();
+  ensureWildMon();
 }

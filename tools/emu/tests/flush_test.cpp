@@ -22,7 +22,7 @@ extern Arduino_Canvas *gfx;
 extern Pet pet;
 extern uint8_t settingsPage;
 extern bool cardOpen, galleryOpen, clockOpen, kbOpen, menuOpen, partyOpen, partyPick;
-extern bool trainOpen, movePickOpen, battleOpen, gymOpen, playerOpen, jukeOpen, exploreOpen, evoPickOpen;
+extern bool trainOpen, movePickOpen, battleOpen, gymOpen, playerOpen, jukeOpen, exploreOpen, evoPickOpen, wifiPortalOpen;
 extern uint8_t cardPage, jukePage;
 extern uint8_t partyDetail, boxDetail;
 extern bool boxOpen, releaseConfirm, boxBulkMode, boxBulkConfirm;
@@ -32,7 +32,7 @@ void startBattle(int16_t dex, uint8_t lvl);
 static int bad = 0;
 static void clearAll(){
   cardOpen=galleryOpen=clockOpen=kbOpen=menuOpen=partyOpen=partyPick=false;
-  trainOpen=movePickOpen=battleOpen=gymOpen=playerOpen=jukeOpen=exploreOpen=evoPickOpen=false;
+  trainOpen=movePickOpen=battleOpen=gymOpen=playerOpen=jukeOpen=exploreOpen=evoPickOpen=wifiPortalOpen=false;
   boxOpen=releaseConfirm=boxBulkMode=boxBulkConfirm=false;
   partyDetail=boxDetail=0;
 }
@@ -82,8 +82,9 @@ int main(){
   for (uint8_t p=0;p<2;p++){ clearAll(); jukeOpen=true; jukePage=p;
     char n[16]; snprintf(n,sizeof(n),"jukebox%u",p); check(n); }
   clearAll(); partyOpen=true;    check("party");
-  for (uint8_t p=0;p<6;p++){ clearAll(); clockOpen=true; settingsPage=p;
+  for (uint8_t p=0;p<7;p++){ clearAll(); clockOpen=true; settingsPage=p;
     char n[16]; snprintf(n,sizeof(n),"settings%u",p); check(n); }
+  clearAll(); clockOpen=true; wifiPortalOpen=true; check("wifiportal"); crumbIs("wifiportal");
   for (uint8_t p=0;p<4;p++){ clearAll(); cardOpen=true; cardPage=p;
     char n[16]; snprintf(n,sizeof(n),"card%u",p); check(n); }
   clearAll(); startBattle(9,50); check("battle");

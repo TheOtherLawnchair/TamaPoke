@@ -47,7 +47,7 @@ void audioSetVolume(uint8_t v);   // 0..100, RAM only: cheap enough to call whil
 void audioSaveVolume();           // persist it (NVS), once the drag ends
 uint8_t audioVolume();
 
-void audioBegin();          // init ES8311 + I2S + amplifier + audio task
+void audioBegin(bool playJingle = true);  // init ES8311 + I2S + amplifier + audio task
 void sfxPlay(uint8_t id);   // queues an effect (does not block the loop)
 // Queues a species' cry. Silent for a species with none (everything past Kanto),
 // so callers do not need to check.

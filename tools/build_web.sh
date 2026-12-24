@@ -57,10 +57,14 @@ FW="$(grep -o '"[0-9.]*"' TamaPoke.ino | head -1 | tr -d '"')"
 # The species count the installer page advertises, from the generated dex.
 DEX="$(grep -o 'define DEX_COUNT [0-9]*' dex.h | grep -o '[0-9]*$')"
 python3 - "$FW" "$DEX" <<'PYEOF'
-import json, sys
+import hashlib, json, os, sys
 m = json.load(open('web/manifest.json'))
 m['version'] = sys.argv[1]
 m['dex_count'] = int(sys.argv[2])   # read by index.html; esp-web-tools ignores it
+app_bytes = open('web/firmware/app.bin', 'rb').read()
+m['app_path'] = 'firmware/app.bin'
+m['app_size'] = len(app_bytes)
+m['sha256'] = hashlib.sha256(app_bytes).hexdigest()
 # Four parts at their own offsets, never one image at 0 -- see the comment above
 # the copies. The gap between 0x8000+partitions and 0xe000 is where NVS lives
 # and nothing may be written there.
@@ -89,7 +93,7 @@ m['builds'] = [{
 # it says. It destroyed two real saves. Do not "fix" it back.
 m['new_install_prompt_erase'] = True
 json.dump(m, open('web/manifest.json', 'w'), indent=2)
-print('manifest version -> ' + sys.argv[1])
+print('manifest version -> ' + sys.argv[1] + ' (sha256 ' + m['sha256'][:12] + '...)')
 PYEOF
 
 # Fails the build if anything the manifest writes would land on the save.

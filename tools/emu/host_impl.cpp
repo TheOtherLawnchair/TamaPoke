@@ -131,7 +131,7 @@ void pwrSetup() {}
 bool pwrShortPressed() { return false; }
 
 // --- audio (silent) ---
-void audioBegin() {}
+void audioBegin(bool) {}
 void sfxPlay(uint8_t) {}
 // remembers the last request so tests can see which creature was asked to cry
 int16_t g_emuLastCry = 0; int g_emuCryCount = 0;
@@ -172,3 +172,63 @@ bool audioEnabled() { return g_emuSnd; }
 static int g_resetReason = ESP_RST_POWERON;
 esp_reset_reason_t emuResetReason() { return g_resetReason; }
 void emuSetResetReason(int r) { g_resetReason = r; }
+
+// --- OTA / Wi-Fi host stubs (persist in emulator NVS, simulate portal/check) ---
+#include "../../ota.h"
+#include "Preferences.h"
+
+OtaConfig gOta;
+static bool gEmuPortalOn = false;
+static int  gEmuPortalSta = 0;
+static bool gEmuPortalSaved = false;
+
+void otaMarkBootValid() {}
+void otaLoad() {
+  Preferences p;
+  if (!p.begin("tamapoke", true)) return;
+  gOta.ssid[0] = 0;
+  gOta.pass[0] = 0;
+  p.getString("wf_ssid", gOta.ssid, sizeof(gOta.ssid));
+  p.getString("wf_pass", gOta.pass, sizeof(gOta.pass));
+  gOta.autoOta = p.getBool("ota_auto", false);
+  gOta.lastCheckDay = p.getUInt("ota_day", 0);
+  p.end();
+}
+void otaSaveWifi(const char *ssid, const char *pass, bool autoOn) {
+  strncpy(gOta.ssid, ssid ? ssid : "", sizeof(gOta.ssid) - 1);
+  gOta.ssid[sizeof(gOta.ssid) - 1] = 0;
+  strncpy(gOta.pass, pass ? pass : "", sizeof(gOta.pass) - 1);
+  gOta.pass[sizeof(gOta.pass) - 1] = 0;
+  gOta.autoOta = autoOn;
+  Preferences p;
+  if (p.begin("tamapoke", false)) {
+    p.putString("wf_ssid", gOta.ssid);
+    p.putString("wf_pass", gOta.pass);
+    p.putBool("ota_auto", gOta.autoOta);
+    p.end();
+  }
+}
+void otaSetAuto(bool on) {
+  gOta.autoOta = on;
+  Preferences p;
+  if (p.begin("tamapoke", false)) { p.putBool("ota_auto", on); p.end(); }
+}
+void otaSetLastCheckDay(uint32_t day) {
+  gOta.lastCheckDay = day;
+  Preferences p;
+  if (p.begin("tamapoke", false)) { p.putUInt("ota_day", day); p.end(); }
+}
+void otaClearWifi() { otaSaveWifi("", "", false); }
+bool otaPortalStart() { gEmuPortalOn = true; gEmuPortalSta = 0; gEmuPortalSaved = false; gOta.lastStatus = OTA_PORTAL; return true; }
+void otaPortalPoll() {}
+void otaPortalStop() { gEmuPortalOn = false; gEmuPortalSta = 0; }
+bool otaPortalActive() { return gEmuPortalOn; }
+int  otaPortalStations() { return gEmuPortalOn ? gEmuPortalSta : 0; }
+bool otaPortalSaved() { return gEmuPortalSaved; }
+OtaStatus otaRunCheck(const char *curVer, OtaProgressCb cb) {
+  (void)curVer;
+  if (!gOta.ssid[0]) { gOta.lastStatus = OTA_ERR_NO_WIFI; return OTA_ERR_NO_WIFI; }
+  if (cb) { cb(OTA_CONNECTING, "", 50); cb(OTA_CHECKING, "", 0); }
+  gOta.lastStatus = OTA_UP_TO_DATE;
+  return OTA_UP_TO_DATE;
+}

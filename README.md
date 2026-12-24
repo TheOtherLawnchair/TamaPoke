@@ -3,7 +3,7 @@
 [![Flash in browser](https://img.shields.io/badge/flash-in%20browser-FF6B00?logo=googlechrome&logoColor=white)](https://theotherlawnchair.github.io/TamaPoke/web/)
 [![MakerWorld](https://img.shields.io/badge/MakerWorld-3D%20case-00AE42?logo=bambulab&logoColor=white)](https://makerworld.com/es/models/2937822-tamapoke-a-pokemon-pokeball-tamagotchi)
 ![Board](https://img.shields.io/badge/board-ESP32--S3%20round%20AMOLED-E7352C?logo=espressif&logoColor=white)
-![Firmware](https://img.shields.io/badge/firmware-v3.41-8A2BE2)
+![Firmware](https://img.shields.io/badge/firmware-v3.42-8A2BE2)
 ![Code](https://img.shields.io/badge/code-MIT-blue)
 ![Languages](https://img.shields.io/badge/languages-8-FFCB05)
 [![Stars](https://img.shields.io/github/stars/TheOtherLawnchair/TamaPoke?style=flat&logo=github&color=yellow)](https://github.com/TheOtherLawnchair/TamaPoke/stargazers)
@@ -44,7 +44,8 @@ Compared to upstream [`crenberries428/TamaPoke`](https://github.com/crenberries4
   - Removed the side and bottom swipe-hint chevrons and Pokéball/diamond subicons so the animated biome scenery shines uninterrupted (all swipe gestures still work identically).
   - Inside the hamburger menu, replaced the redundant **Stats** button with a live **battery status header** (color-coded icon, charging bolt, and percentage) and removed the scary red **RETIRE** button from below Settings (long-pressing the creature for 3 seconds still brings up release/retire safely).
   - Updated the **Party** screen footer to match every other menu (`tap: back` instead of a non-responsive `CLOSE` box), with tapping anywhere outside the slots or `BOX` button reliably backing out.
-  - Reordered **Settings** pages to **Volume → Brightness → Wild Regions → Language → Time → About** so daily toggles come first.
+  - Reordered **Settings** pages to **Volume → Brightness → Wild Regions → Language → Time → Wi-Fi → About** so daily toggles come first.
+  - **Phone QR Wi-Fi Setup & 3:00 AM Automatic OTA Updates:** Open **Settings → Wi-Fi** and tap **`SETUP WI-FI`** to broadcast a temporary `TamaPoke-Setup` hotspot with a **2-step auto-advancing QR code** (Step 1 joins the hotspot; the moment a phone connects, Step 2 shows a `http://192.168.4.1` QR code as a fallback if Android suppresses the captive-portal popup). The mobile setup page scans nearby **2.4 GHz** networks so you never type on the watch screen. Wi-Fi stays **completely OFF** during normal play and only spins up briefly at **3:00 AM** (when **Auto-OTA** is enabled and USB is plugged in or battery ≥ 25%) or on **`CHECK NOW`** to download and SHA-256-verify new firmware directly from GitHub Pages into the inactive 3 MB OTA slot (with silent screen-off reboot at 3 AM and ESP-IDF rollback protection).
   - Added **Box Bulk Release Mode** (hold any occupied Box slot for ~1.5 s to toggle multi-select across Box pages with bottom **Cancel** and **Release (N)** buttons) and ensured every Box Pokémon (egg-hatched or wild, even with a full 6/6 party) opens its detail sheet with **Release**.
   - Moved the `"joined the party!"` banner into the farewell/release ceremony itself so it never blocks or obscures the waiting egg screen afterwards.
 - **Endless escalating Speed Dodge Run:**
@@ -58,7 +59,7 @@ Compared to upstream [`crenberries428/TamaPoke`](https://github.com/crenberries4
   - **Wild Battles, Catching & Box-to-Active Raising:** Tapping an active wild Pokémon starts a turn-based wild battle (`-10 ENE`, or `-15 ENE` in Hostile biomes) with a **`BALL`** action opening a Poké / Great / Ultra / Master Ball picker, animated throw arc, 1–3 shake wobbles, and latched capture ball. KO wins award `+1–2` stat training + a guaranteed `+1 Poké Ball` (plus a 15% chance for `+1 Great Ball` on Rare wild KOs). Caught wild Pokémon are stored in the **Box** at Level 1 with `0` training and fresh standard IVs (`8–31`, shiny floor `20`), and can be chosen via **`RAISE FROM BOX`** whenever a new egg waits (while retired pets remain strictly frozen).
   - **Rebalanced Poké Ball Economy & Visual Reward Badges:** Existing and new saves start with **5 Poké Balls** and earn balls across daily first care (`+4`), guaranteed wild KOs, 3-hour wellbeing Pickup, daily minigame variety & `+18` cap runs, Gyms, Elite Four/Champions, per-pet medals, evolutions, proper Farewells, streak milestones, and every 50 Pokédex registrations — with context-aware inline badges on result screens and floating home-screen reward pills. See [Wild Encounters, Biome Exploration & Poké Balls](#wild-encounters-biome-exploration--poké-balls) below for the exact numbers.
 - **Browser Web Installer & Built-in Assets:**
-  - Live one-click browser installer at **[`https://theotherlawnchair.github.io/TamaPoke/web/`](https://theotherlawnchair.github.io/TamaPoke/web/)** (flashes our `v3.41` firmware without erasing existing saves, and uploads any of the 7 PMD SpriteCollab region sprite packs to the microSD over Web Serial).
+  - Live one-click browser installer at **[`https://theotherlawnchair.github.io/TamaPoke/web/`](https://theotherlawnchair.github.io/TamaPoke/web/)** (flashes our `v3.42` firmware without erasing existing saves, and uploads any of the 7 PMD SpriteCollab region sprite packs to the microSD over Web Serial).
   - **What's built into the firmware vs. microSD:** Game Boy chiptune music (`music.h` + `gbsynth.cpp`), Pokémon cries (`cries.h`), all 7 animated biome backgrounds (`drawScene`), battle backgrounds (`backs.h`), gym badges (`badges.h`), trainer avatars (`avatars.h`), and fonts (`uifont.h`, `cjkfont.h`) are **all compiled directly into the firmware**. Only the animated PMD SpriteCollab Pokémon sprites (`web/sprites-*.pak`, unmodified TPK2 format) are loaded onto the microSD card.
 
 ## Screens
@@ -156,9 +157,9 @@ what unlocks them (see [the numbers](#jukebox-songs-and-listening)).
 
 ### Settings
 
-Tap the name, then **Settings**. It is six swipeable pages (Volume, Brightness, Wild Regions, Language, Time, About); swipe
+Tap the name, then **Settings**. It is seven swipeable pages (Volume, Brightness, Wild Regions, Language, Time, Wi-Fi, About); swipe
 left/right to move between them, and the dots show where you are. Only the clock
-needs **OK** to apply; sound, brightness, language, and wild region toggles take effect the moment you
+needs **OK** to apply; sound, brightness, language, wild region, and Auto-OTA toggles take effect the moment you
 touch them.
 
 | Time | Volume | Brightness |

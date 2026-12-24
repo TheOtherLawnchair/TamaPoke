@@ -299,7 +299,7 @@ void audioSaveVolume() {
 }
 uint8_t audioVolume() { return gVol; }
 
-void audioBegin() {
+void audioBegin(bool playJingle) {
   // I2S first: starts the MCLK the codec needs to lock on
   pinMode(PA, OUTPUT);
   digitalWrite(PA, LOW);   // amp off; the task turns it on when playing
@@ -326,7 +326,7 @@ void audioBegin() {
   gQ = xQueueCreate(8, sizeof(uint8_t));
   gCryQ = xQueueCreate(2, sizeof(int16_t));
   xTaskCreatePinnedToCore(audioTask, "audio", 4096, nullptr, 1, nullptr, 0);
-  sfxPlay(SFX_HATCH);  // boot jingle (confirms it sounds)
+  if (playJingle) sfxPlay(SFX_HATCH);  // boot jingle (confirms it sounds)
 }
 
 void sfxPlay(uint8_t id) {

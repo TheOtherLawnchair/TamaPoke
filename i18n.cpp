@@ -57,7 +57,11 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "CRIAR DE CAJA", "CRIAR", "SALVAJE",
     "REGIONES SALVAJES", "toca regiones para activar", "LIDER",
     "ELIGE FORMA", "NUEVO",
-    "CANCELAR", "SOLTAR (%u)", "SOLTAR %u?", "toca para elegir, desliza", },
+    "CANCELAR", "SOLTAR (%u)", "SOLTAR %u?", "toca para elegir, desliza",
+    "WI-FI / OTA", "CONFIG WI-FI", "Sin red", "Solo Wi-Fi 2.4 GHz",
+    "1. ESCANEA RED", "2. SI NO ABRE, ESCANEA", "Movil conectado!", "Wi-Fi guardado!",
+    "AUTO-OTA (3 AM)", "COMPROBAR", "Al dia", "Bateria baja / USB", "Error de red",
+    "ACTUALIZANDO", "No apagar", },
   // ---------------- EN ----------------
   {
     "Evolving!", "Yum yum!", "It likes it!", "It's hungry!", "Needs a bath!",
@@ -109,7 +113,11 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "RAISE FROM BOX", "RAISE", "WILD",
     "WILD REGIONS", "tap regions to toggle", "LEAD",
     "CHOOSE FORM", "NEW",
-    "CANCEL", "RELEASE (%u)", "RELEASE %u?", "tap to select, swipe pages", },
+    "CANCEL", "RELEASE (%u)", "RELEASE %u?", "tap to select, swipe pages",
+    "WI-FI / OTA", "SETUP WI-FI", "Not set", "2.4 GHz Wi-Fi only",
+    "1. SCAN TO JOIN", "2. SCAN IF NO POPUP", "Phone connected!", "Wi-Fi saved!",
+    "AUTO-OTA (3 AM)", "CHECK NOW", "Up to date", "Low battery / plug USB", "Check failed",
+    "UPDATING", "Do not turn off", },
   // ---------------- FR ----------------
   {
     "Il evolue!", "Miam miam!", "Il aime ca!", "Il a faim!", "Besoin d'un bain!",
@@ -160,7 +168,11 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "ELEVER DE BOITE", "ELEVER", "SAUVAGE",
     "REGIONS SAUVAGES", "touche pour activer", "CHEF",
     "CHOISIR FORME", "NOUV",
-    "ANNULER", "RELACHER (%u)", "RELACHER %u?", "touche, glisse les pages", },
+    "ANNULER", "RELACHER (%u)", "RELACHER %u?", "touche, glisse les pages",
+    "WI-FI / OTA", "CONFIG WI-FI", "Aucun reseau", "Wi-Fi 2.4 GHz seul.",
+    "1. SCANNE RESEAU", "2. SCANNE SI BESOIN", "Tel. connecte!", "Wi-Fi sauve!",
+    "AUTO-OTA (3H)", "VERIFIER", "A jour", "Batterie faible / USB", "Echec reseau",
+    "MISE A JOUR", "Ne pas eteindre", },
   // ---------------- DE ----------------
   {
     "Entwickelt sich!", "Mampf mampf!", "Gefaellt ihm!", "Hat Hunger!", "Braucht ein Bad!",
@@ -211,7 +223,11 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "AUS BOX ZIEHEN", "AUFZIEHEN", "WILD",
     "WILDE REGIONEN", "tippen zum umschalten", "START",
     "FORM WAHLEN", "NEU",
-    "ABBRUCH", "FREIL. (%u)", "%u FREILASSEN?", "tippen, wischen f. Seiten", },
+    "ABBRUCH", "FREIL. (%u)", "%u FREILASSEN?", "tippen, wischen f. Seiten",
+    "WI-FI / OTA", "WLAN SETUP", "Nicht gesetzt", "Nur 2.4 GHz WLAN",
+    "1. SCANNEN", "2. FALLS KEIN POPUP", "Handy verbunden!", "WLAN gespeichert!",
+    "AUTO-OTA (3 UHR)", "PRUFEN", "Aktuell", "Akku schwach / USB", "Fehler",
+    "UPDATE LAUFT", "Nicht ausschalten", },
   // ---------------- IT ----------------
   {
     "Si evolve!", "Gnam gnam!", "Gli piace!", "Ha fame!", "Vuole un bagno!",
@@ -262,7 +278,11 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "ALLEVA DAL BOX", "ALLEVA", "SELVATICO",
     "REGIONI SELVATICHE", "tocca per attivare", "PRIMO",
     "SCEGLI FORMA", "NUOVO",
-    "ANNULLA", "LIBERA (%u)", "LIBERARE %u?", "tocca, scorri le pagine", },
+    "ANNULLA", "LIBERA (%u)", "LIBERARE %u?", "tocca, scorri le pagine",
+    "WI-FI / OTA", "CONFIG WI-FI", "Nessuna rete", "Solo Wi-Fi 2.4 GHz",
+    "1. SCANSIONA", "2. SE NON APRE, SCANSIONA", "Telefono connesso!", "Wi-Fi salvato!",
+    "AUTO-OTA (3:00)", "CONTROLLA", "Aggiornato", "Batteria bassa / USB", "Errore rete",
+    "AGGIORNAMENTO", "Non spegnere", },
   // ---------------- PT ----------------
   {
     "Evoluindo!", "Nham nham!", "Ele gosta!", "Esta com fome!", "Precisa de banho!",
@@ -313,7 +333,11 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "CRIAR DA CAIXA", "CRIAR", "SELVAGEM",
     "REGIOES SELVAGENS", "toque para alternar", "LIDER",
     "ESCOLHA FORMA", "NOVO",
-    "CANCELAR", "SOLTAR (%u)", "SOLTAR %u?", "toque, deslize paginas", },
+    "CANCELAR", "SOLTAR (%u)", "SOLTAR %u?", "toque, deslize paginas",
+    "WI-FI / OTA", "CONFIG WI-FI", "Sem rede", "Apenas Wi-Fi 2.4 GHz",
+    "1. ESCANEIE REDE", "2. SE NAO ABRIR, ESCANEIE", "Celular conectado!", "Wi-Fi salvo!",
+    "AUTO-OTA (3H)", "VERIFICAR", "Atualizado", "Bateria baixa / USB", "Erro de rede",
+    "ATUALIZANDO", "Nao desligue", },
   // ---------------- ZH (simplified) ----------------
   // The only rows allowed non-ASCII: glyphs come from cjkfont.h (tools/gen_cjk.py).
   {
@@ -366,7 +390,11 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "从箱子培育", "培育", "野生",
     "野生地区", "点击地区切换开关", "首发",
     "选择进化", "新",
-    "取消", "放生 (%u)", "放生 %u只?", "点击选择，滑动翻页", },
+    "取消", "放生 (%u)", "放生 %u只?", "点击选择，滑动翻页",
+    "WI-FI / OTA", "设置 Wi-Fi", "未设置", "仅支持 2.4 GHz Wi-Fi",
+    "1. 扫码连接热点", "2. 未弹窗请扫此码", "手机已连接!", "Wi-Fi 已保存!",
+    "凌晨3点自动更新", "立即检查", "已是最新", "电量不足 请接USB", "检查失败",
+    "正在更新", "请勿关机", },
   // ---------------- KO ----------------
   {
     "진화 중!", "냠냠!", "좋아해요!", "배고파요!", "목욕이 필요해요!",
@@ -418,7 +446,11 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "박스에서 키우기", "키우기", "야생",
     "야생 지역", "지역을 눌러 선택", "선두",
     "진화 선택", "신규",
-    "취소", "놓아주기 (%u)", "%u마리 놓아줄까?", "터치로 선택, 밀어서 이동", },
+    "취소", "놓아주기 (%u)", "%u마리 놓아줄까?", "터치로 선택, 밀어서 이동",
+    "WI-FI / OTA", "WI-FI 설정", "미설정", "2.4 GHz Wi-Fi 전용",
+    "1. 스캔하여 연결", "2. 창이 안뜨면 스캔", "휴대폰 연결됨!", "Wi-Fi 저장됨!",
+    "새벽3시 자동업데이트", "지금 확인", "최신 버전", "배터리 부족 / USB 연결", "확인 실패",
+    "업데이트 중", "끄지 마세요", },
 };
 
 // Medal names in their three lengths [language][medal].
