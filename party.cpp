@@ -126,6 +126,21 @@ void Party::boxReleaseAt(uint8_t i) {
   boxSave();
 }
 
+void Party::boxCompact(bool persist) {
+  int dst = 0;
+  bool moved = false;
+  for (int src = 0; src < BOX_SLOTS; src++) {
+    if (box[src].empty()) continue;
+    if (src != dst) {
+      box[dst] = box[src];
+      box[src] = PartyMon();
+      moved = true;
+    }
+    dst++;
+  }
+  if (moved && persist) boxSave();
+}
+
 bool Party::hasWildUntrainedInBox() const {
   for (int i = 0; i < BOX_SLOTS; i++)
     if (box[i].isWildUntrained()) return true;

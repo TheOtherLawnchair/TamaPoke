@@ -254,19 +254,20 @@ int main(){
     boxTap(SHEET_R_X, SHEET_BTN_Y);           // RELEASE
     ck(releaseConfirm, "full party: RELEASE arms confirm on egg-hatched box mon");
     boxTap(CONF_X, CONF_YES_Y);               // YES
-    ck(party.box[0].empty() && party.boxCount() == 1,
-       "full party: egg-hatched box mon releases cleanly");
+    ck(party.box[0].dex == 143 && party.boxCount() == 1,
+       "full party: egg-hatched box mon releases and backfills slot 0");
     // And TO PARTY on a full party still hands off to the party swap screen
-    boxTap(PCELL_X(1) + 40, PCELL_Y(1) + 30);
-    ck(boxDetail == 2, "tapping second egg-hatched box mon opens sheet");
+    boxTap(PCELL_X(0) + 40, PCELL_Y(0) + 30);
+    ck(boxDetail == 1, "tapping remaining egg-hatched box mon (now at slot 0) opens sheet");
     boxTap(SHEET_L_X, SHEET_BTN_Y);           // TO PARTY
-    ck(!boxOpen && boxSel == 2, "full party: TO PARTY from box sheet enters party swap flow");
+    ck(!boxOpen && boxSel == 1, "full party: TO PARTY from box sheet enters party swap flow");
   }
 
-  // ---- bulk release mode in the Box: hold -> select across pages -> cancel / confirm release
+  // ---- bulk release mode in the Box: hold -> select across pages -> cancel / confirm release + backfill
   {
     clearAll();
     party.box[0] = mon(16, 10, "P1");
+    party.box[1] = mon(17, 10, "KEEP1");
     party.box[2] = mon(19, 10, "P2");
     party.box[6] = mon(25, 10, "PAGE2A");     // page 1 (slot 6)
     party.box[7] = mon(39, 10, "PAGE2B");     // page 1 (slot 7)
@@ -289,7 +290,7 @@ int main(){
     ck(boxBulkCount() == 3, "tapping a slot on page 2 adds it across pages");
     // Cancel exits without releasing anyone
     boxTap(150, 376);                         // Cancel button (BULK_L_X..+W, BULK_BTN_Y..+H)
-    ck(!boxBulkMode && party.boxCount() == 4,
+    ck(!boxBulkMode && party.boxCount() == 5,
        "Cancel exits bulk release mode without releasing any Pokemon");
 
     // Re-enter via hold, select 3 mons across 2 pages, tap Release (3) -> YES
@@ -300,14 +301,16 @@ int main(){
     boxTap(PCELL_X(0) + 40, PCELL_Y(0) + 30);
     ck(boxBulkCount() == 3, "re-selected 3 mons across 2 pages");
     boxTap(300, 376);                         // Release (3) button (BULK_R_X..+W)
-    ck(boxBulkConfirm && party.boxCount() == 4,
+    ck(boxBulkConfirm && party.boxCount() == 5,
        "Release (N) arms modal confirm before deleting");
     boxTap(CONF_X, CONF_YES_Y);               // YES
-    ck(!boxBulkMode && !boxBulkConfirm && party.boxCount() == 1 && party.box[7].dex == 39,
-       "YES releases all 3 selected Pokemon and leaves unselected slot untouched");
+    ck(!boxBulkMode && !boxBulkConfirm && party.boxCount() == 2 &&
+       party.box[0].dex == 17 && party.box[1].dex == 39 && party.box[2].empty() &&
+       party.box[7].empty() && boxPage == 0,
+       "YES releases all 3 selected, backfills remaining mons to slots 0..1 with no gaps, and clamps boxPage");
     Party verify; verify.begin();
-    ck(verify.boxCount() == 1 && verify.box[7].dex == 39,
-       "bulk release persists to NVS");
+    ck(verify.boxCount() == 2 && verify.box[0].dex == 17 && verify.box[1].dex == 39,
+       "compacted bulk release persists to NVS");
   }
 
   printf("%s\n", bad?"FAILURES":"all good");

@@ -62,6 +62,7 @@ public:
   bool boxAdd(const PartyMon &m);     // into the first free box slot
   void boxReplaceAt(uint8_t i, const PartyMon &m);
   void boxReleaseAt(uint8_t i);
+  void boxCompact(bool persist = true);
   void boxSave();
   bool hasWildUntrainedInBox() const;
   // Swaps a party slot with a box slot. Either may be empty, so this doubles as

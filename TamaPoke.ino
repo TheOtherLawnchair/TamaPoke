@@ -41,7 +41,7 @@
 
 // Version del firmware. Subir este numero en cada release (y manifest.json para
 // el instalador web). Se muestra en la pantalla de ajustes y por serie al arrancar.
-#define FW_VERSION "3.42"
+#define FW_VERSION "4.0"
 #define PET_CRY_GAP_MS 6000  // minimum time between cries from petting
 
 Arduino_DataBus *bus = new Arduino_ESP32QSPI(
@@ -1839,8 +1839,18 @@ bool monSheetConfirmTap(int16_t x, int16_t y, bool fromBox) {
   uiConfirmRects(&c1t, &c1b, &c2t, &c2b);
   if (x < CONFIRM_BTN_X || x > CONFIRM_BTN_X + CONFIRM_BTN_W) return false;
   if (y >= c1t && y <= c1b) {            // YES -- and it does not come back
-    if (fromBox) { party.boxReleaseAt(boxDetail - 1); boxDetail = 0; }
-    else { party.releaseAt(partyDetail - 1); partyDetail = 0; }
+    if (fromBox) {
+      party.box[boxDetail - 1] = PartyMon();
+      party.boxCompact(false);
+      party.boxSave();
+      boxDetail = 0;
+      uint8_t cnt = party.boxCount();
+      uint8_t maxPg = cnt ? (uint8_t)((cnt - 1) / BOX_PER_PAGE) : 0;
+      if (boxPage > maxPg) boxPage = maxPg;
+    } else {
+      party.releaseAt(partyDetail - 1);
+      partyDetail = 0;
+    }
     // A half-finished swap named a slot that may now be empty, so disarm both
     // sides rather than leaving one pointing at a creature that is gone.
     boxSwapFrom = 0;
@@ -1900,6 +1910,7 @@ void partyTap(int16_t x, int16_t y) {
   }
   if (!partyPick && y >= BOXBTN_Y - BOXBTN_PAD && y <= BOXBTN_Y + BOXBTN_H + BOXBTN_PAD &&
       x >= BOXBTN_X - BOXBTN_PAD && x <= BOXBTN_X + BOXBTN_W + BOXBTN_PAD) {
+    party.boxCompact();              // tidy any legacy gaps on open
     boxOpen = true;                  // open the box, nothing picked yet
     boxPage = 0;
     boxSwapFrom = 0;
@@ -1928,6 +1939,7 @@ void partyTap(int16_t x, int16_t y) {
     }
     if (!partyPick) {
       if (boxSwapFrom == i + 1) {    // tapped again: take it to the box
+        party.boxCompact();
         boxOpen = true;
         boxPage = 0;
         sfxPlay(SFX_TAP);
@@ -8465,7 +8477,7 @@ void boxTap(int16_t x, int16_t y) {
     int c1t, c1b, c2t, c2b;
     uiConfirmRects(&c1t, &c1b, &c2t, &c2b);
     if (x >= CONFIRM_BTN_X && x <= CONFIRM_BTN_X + CONFIRM_BTN_W) {
-      if (y >= c1t && y <= c1b) {          // YES -- release all selected in one NVS write
+      if (y >= c1t && y <= c1b) {          // YES -- release all selected, compact & save once
         bool any = false;
         for (uint8_t i = 0; i < BOX_SLOTS; i++) {
           if (boxBulkIsSel(i) && !party.box[i].empty()) {
@@ -8473,7 +8485,13 @@ void boxTap(int16_t x, int16_t y) {
             any = true;
           }
         }
-        if (any) party.boxSave();
+        if (any) {
+          party.boxCompact(false);
+          party.boxSave();
+        }
+        uint8_t cnt = party.boxCount();
+        uint8_t maxPg = cnt ? (uint8_t)((cnt - 1) / BOX_PER_PAGE) : 0;
+        if (boxPage > maxPg) boxPage = maxPg;
         boxSwapFrom = 0;
         boxSel = 0;
         boxBulkClear();
@@ -8523,7 +8541,9 @@ void boxTap(int16_t x, int16_t y) {
       if (bm.isWildUntrained()) {
         if (!pet.isEgg() || pet.awaitingStarter()) { sfxPlay(SFX_DENY); return; }
         if (pet.raiseFromBox(bm)) {
-          party.boxReleaseAt(boxDetail - 1);
+          party.box[boxDetail - 1] = PartyMon();
+          party.boxCompact(false);
+          party.boxSave();
           boxDetail = 0;
           boxOpen = false;
           partyOpen = false;
@@ -8544,6 +8564,7 @@ void boxTap(int16_t x, int16_t y) {
         return;
       }
       party.swapPartyBox((uint8_t)free, boxDetail - 1);
+      party.boxCompact();
       boxDetail = 0;
       boxSel = 0;
       sfxPlay(SFX_MEDAL);
