@@ -35,7 +35,8 @@ void combatantFromParty(Combatant &c, const PartyMon &m) {
 
 uint16_t raidStandardLv73Hp(int16_t bossDex) {
   if (bossDex < 1 || bossDex > DEX_COUNT) bossDex = 150;
-  return (uint16_t)DEX_TBL[bossDex].bHp + RAID_BOSS_LEVEL +
+  uint16_t effHp = (uint16_t)((DEX_TBL[bossDex].bHp + RAID_BULK_BASELINE + 1) / 2);
+  return effHp + RAID_BOSS_LEVEL +
          (uint16_t)(RAID_BOSS_HP_IV * RAID_BOSS_LEVEL) / 100 + 10;
 }
 
@@ -44,6 +45,15 @@ uint16_t raidBossMaxHp(int16_t bossDex, uint8_t activeMembers) {
   float hp = RAID_HP_MULT * (float)raidStandardLv73Hp(bossDex) * (float)members;
   if (hp > 65535.0f) hp = 65535.0f;
   return (uint16_t)(hp + 0.5f);
+}
+
+float raidEnrageMult(uint8_t raidTurn) {
+  if (raidTurn < RAID_ENRAGE_TURN) return 1.0f;
+  uint8_t steps = (uint8_t)(raidTurn - RAID_ENRAGE_TURN + 1);
+  if (steps > 20) steps = 20;
+  float m = 1.0f;
+  for (uint8_t i = 0; i < steps; i++) m *= RAID_ENRAGE_STEP;
+  return m;
 }
 
 static bool raidMoveForbidden(uint8_t mv) {
@@ -131,18 +141,39 @@ static void pickRaidBossMoves(int16_t bossDex, uint8_t out[MOVE_SLOTS]) {
   if (!out[1]) out[1] = pickBestFromLearn(false, T_NONE, 65, 85);
   if (!out[1]) out[1] = pickBestFromTable(false, T_NONE, 65, 85);
 
-  // Slot 2: Coverage attack (65-85 BP non-STAB from learnset, fallback to table)
-  out[2] = pickBestFromLearn(false, T_NONE, 65, 85);
-  if (!out[2]) out[2] = pickBestFromLearn(false, T_NONE, 60, 90);
+  // Slot 2: Coverage attack (65-85 BP non-STAB from learnset, fallback to table).
+  // Psychic bosses forbid Dark/Ghost coverage (both resisted by Dark counters)
+  // so Dark types take real neutral/SE hits prior to Turn-10 Enrage.
+  bool isPsychic = (d.type1 == T_PSYCHIC || d.type2 == T_PSYCHIC);
+  auto covBlocked = [&](uint8_t mv) -> bool {
+    if (!isPsychic) return false;
+    uint8_t tp = MOVE_TBL[mv].type;
+    return tp == T_DARK || tp == T_GHOST;
+  };
+  auto pickBestCovFromLearn = [&](uint8_t minP, uint8_t maxP) -> uint8_t {
+    uint8_t best = 0; int16_t bestSc = -1;
+    for (uint8_t i = 0; i < nLearn; i++) {
+      uint8_t mv = learnMove(bossDex, i);
+      if (raidKnows(out, mv)) continue;
+      const MoveEntry &m = MOVE_TBL[mv];
+      if (m.type == d.type1 || m.type == d.type2) continue;
+      if (covBlocked(mv)) continue;
+      int16_t sc = scoreAtk(mv, minP, maxP);
+      if (sc > bestSc) { bestSc = sc; best = mv; }
+    }
+    return best;
+  };
+  out[2] = pickBestCovFromLearn(65, 85);
+  if (!out[2]) out[2] = pickBestCovFromLearn(60, 90);
   if (!out[2]) {
     static const uint8_t COV_FB[] = {
-      MV_BODY_SLAM, MV_CRUNCH, MV_DARK_PULSE, MV_SHADOW_BALL,
-      MV_ROCK_SLIDE, MV_ICE_PUNCH, MV_THUNDERPUNCH, MV_FIRE_PUNCH
+      MV_BODY_SLAM, MV_FIRE_PUNCH, MV_ICE_PUNCH, MV_THUNDERPUNCH,
+      MV_ROCK_SLIDE, MV_CRUNCH, MV_DARK_PULSE, MV_SHADOW_BALL
     };
     for (uint8_t k = 0; k < sizeof(COV_FB); k++) {
       uint8_t mv = COV_FB[k];
       const MoveEntry &m = MOVE_TBL[mv];
-      if (!raidKnows(out, mv) && m.type != d.type1 && m.type != d.type2) {
+      if (!raidKnows(out, mv) && m.type != d.type1 && m.type != d.type2 && !covBlocked(mv)) {
         out[2] = mv; break;
       }
     }
@@ -166,17 +197,20 @@ void combatantForRaidBoss(Combatant &c, int16_t bossDex, uint16_t curHp, uint16_
   if (bossDex < 1 || bossDex > DEX_COUNT) bossDex = 150;
   const DexEntry &d = DEX_TBL[bossDex];
 
-  // Zero training, moderate IV (RAID_BOSS_IV), compressed ATK/SpA toward 100,
-  // and heavy Speed penalty (RAID_BOSS_SPD_MULT).
+  // Zero ATK/SPE training, light DEF/SpD training (RAID_BOSS_DEF_TR),
+  // moderate IV (RAID_BOSS_IV), offense smoothed toward 100, bulk smoothed
+  // toward 95, and heavy Speed penalty (RAID_BOSS_SPD_MULT).
   uint16_t effBaseAtk = (uint16_t)((d.bAtk + RAID_OFF_BASELINE + 1) / 2);
   uint16_t effBaseSpA = (uint16_t)((d.bSpA + RAID_OFF_BASELINE + 1) / 2);
-  uint16_t lvIv = RAID_BOSS_LEVEL + (uint16_t)(RAID_BOSS_IV * RAID_BOSS_LEVEL) / 100 + RAID_BOSS_TR;
+  uint16_t effBaseDef = (uint16_t)((d.bDef + RAID_BULK_BASELINE + 1) / 2);
+  uint16_t effBaseSpD = (uint16_t)((d.bSpD + RAID_BULK_BASELINE + 1) / 2);
+  uint16_t lvIv = RAID_BOSS_LEVEL + (uint16_t)(RAID_BOSS_IV * RAID_BOSS_LEVEL) / 100;
 
-  uint16_t atk = effBaseAtk + lvIv;
-  uint16_t spa = effBaseSpA + lvIv;
-  uint16_t def = (uint16_t)d.bDef + lvIv;
-  uint16_t spd = (uint16_t)d.bSpD + lvIv;
-  uint16_t rawSpe = (uint16_t)d.bSpe + lvIv;
+  uint16_t atk = effBaseAtk + lvIv + RAID_BOSS_ATK_TR;
+  uint16_t spa = effBaseSpA + lvIv + RAID_BOSS_ATK_TR;
+  uint16_t def = effBaseDef + lvIv + RAID_BOSS_DEF_TR;
+  uint16_t spd = effBaseSpD + lvIv + RAID_BOSS_DEF_TR;
+  uint16_t rawSpe = (uint16_t)d.bSpe + lvIv + RAID_BOSS_SPD_TR;
   uint16_t spe = (uint16_t)((float)rawSpe * RAID_BOSS_SPD_MULT + 0.5f);
   if (spe < 1) spe = 1;
 
@@ -187,6 +221,7 @@ void combatantForRaidBoss(Combatant &c, int16_t bossDex, uint16_t curHp, uint16_
   fill(c, bossDex, RAID_BOSS_LEVEL, hpMax, atk, def, spa, spd, spe);
   c.hp = hpCur;
   c.isRaidBoss = true;
+  c.raidTurn = 0;
   pickRaidBossMoves(bossDex, c.moves);
   c.shiny = false;
   snprintf(c.name, sizeof(c.name), "%s", d.name);
@@ -240,11 +275,14 @@ uint16_t battleDamage(const Combatant &atk, const Combatant &def, uint8_t mv,
   if (crit) dmg *= 2;
   if (hasStab(atk.dex, m.type)) dmg = dmg * 3 / 2;
   uint16_t eff = typeEffVsDex(m.type, def.dex);
+  // Enraged Raid Bosses bypass immunities and resistances (minimum 1.0x neutral).
+  if (atk.raidEnraged() && eff < 100) eff = 100;
   dmg = dmg * eff / 100;
   if (eff == 0) return 0;               // immune: no chip, no minimum
   dmg = dmg * roll / 255;
   if (atk.isRaidBoss) {
-    dmg = (uint32_t)((float)dmg * RAID_BOSS_DMG_MULT + 0.5f);
+    float scaled = (float)dmg * RAID_BOSS_DMG_MULT * raidEnrageMult(atk.raidTurn) + 0.5f;
+    dmg = (scaled >= 65535.0f) ? 65535UL : (uint32_t)scaled;
   }
   return dmg < 1 ? 1 : (dmg > 65535 ? 65535 : (uint16_t)dmg);
 }
@@ -290,8 +328,17 @@ void battleAct(Combatant &atk, Combatant &def, uint8_t mv, TurnLog &log) {
 
   // --- things that can cost the turn before a move is even chosen
   if (atk.recharge) { atk.recharge = false; log.skipped = true; return; }
+  // An Enraged Raid Boss shrugs off incapacitating status (Freeze/Sleep/Confusion)
+  // so lucky Freeze procs cannot stall past Enrage into Turn 25+ overflow hits.
+  if (atk.raidEnraged()) {
+    if (atk.ailment == AIL_FREEZE || atk.ailment == AIL_SLEEP) {
+      atk.ailment = AIL_NONE;
+      atk.ailTurns = 0;
+    }
+    atk.confuseTurns = 0;
+  }
   if (atk.ailment == AIL_FREEZE) {
-    if (random(100) < 20) atk.ailment = AIL_NONE;   // thaws
+    if (random(100) < (atk.isRaidBoss ? 50 : 20)) atk.ailment = AIL_NONE;   // thaws
     else { log.skipped = true; return; }
   }
   if (atk.ailment == AIL_SLEEP) {
@@ -347,6 +394,7 @@ void battleAct(Combatant &atk, Combatant &def, uint8_t mv, TurnLog &log) {
   uint8_t hits = (m.effect == EF_MULTI) ? (uint8_t)(2 + random(4)) : 1;
   uint16_t total = 0;
   log.effPct = typeEffVsDex(m.type, def.dex);
+  if (atk.raidEnraged() && log.effPct < 100) log.effPct = 100;
   if (log.effPct == 0) { log.immune = true; return; }
   for (uint8_t h = 0; h < hits; h++) {
     bool crit = random(16) == 0;                 // ~6%, the series' base rate
@@ -394,7 +442,10 @@ void battleEndTurn(Combatant &c, TurnLog &log) {
   log = TurnLog();
   if (c.fainted()) return;
   if (c.ailment == AIL_BURN || c.ailment == AIL_POISON) {
-    uint16_t chip = c.maxHp / 16;
+    // Raid Bosses have 10x+ shared HP pools; scale Burn/Poison chip off their
+    // single-player standard Lv 73 HP instead of shared group maxHp (~24/turn
+    // instead of ~600/turn).
+    uint16_t chip = c.isRaidBoss ? (raidStandardLv73Hp(c.dex) / 8) : (c.maxHp / 16);
     if (!chip) chip = 1;
     hurt(c, chip);
     log.damage = chip;
@@ -412,9 +463,9 @@ uint8_t aiChooseMove(const Combatant &self, const Combatant &foe, bool smart) {
   if (!n) return 0;
   if (!smart) return legal[random(n)];
 
-  // Raid Bosses mix in their utility/debuff move ~20% of the time so fights
-  // feel dynamic instead of pure attack spam (unless target is already -4).
-  if (self.isRaidBoss) {
+  // Raid Bosses mix in their utility/debuff move ~20% of the time prior to
+  // Enrage so fights feel dynamic; once Enraged, go strictly for damage.
+  if (self.isRaidBoss && !self.raidEnraged()) {
     for (uint8_t i = 0; i < n; i++) {
       const MoveEntry &m = MOVE_TBL[legal[i]];
       if (m.cat == MC_STATUS && m.effect == EF_STAGE && m.target == TG_FOE) {

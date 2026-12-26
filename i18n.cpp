@@ -68,7 +68,8 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "ANIMAR", "ANIMADO", "NUEVO CAMBIO", "ACEPTAR", "RECHAZAR", "EN CAMBIO",
     "EO: %s", "%s de %s vino a jugar!", "Huevo Dorado!",
     "GRUPO", "Tus Pokemon se curan!", "Vuelve en %02u:%02u.",
-    "No quedan intentos.", "Ahora depende de tu equipo!", "Retirarse? Usa tu intento!", },
+    "No quedan intentos.", "Ahora depende de tu equipo!", "Retirarse? Usa tu intento!",
+    "JEFE ENFURECIDO!", "FURIA", },
   // ---------------- EN ----------------
   {
     "Evolving!", "Yum yum!", "It likes it!", "It's hungry!", "Needs a bath!",
@@ -131,7 +132,8 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "SEND CHEERS", "CHEERED", "NEW TRADE", "ACCEPT", "DECLINE", "IN TRADE",
     "OT: %s", "%s's %s came to play!", "Golden Egg!",
     "GROUP", "Your Pokemon are healing!", "Come back in %02u:%02u.",
-    "No more attempts remaining.", "It's all up to your team, now!", "Retreat? Uses your attempt!", },
+    "No more attempts remaining.", "It's all up to your team, now!", "Retreat? Uses your attempt!",
+    "BOSS ENRAGED!", "ENRAGED", },
   // ---------------- FR ----------------
   {
     "Il evolue!", "Miam miam!", "Il aime ca!", "Il a faim!", "Besoin d'un bain!",
@@ -193,7 +195,8 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "BRAVO", "APPLAUDI", "NOUV. ECHANGE", "ACCEPTER", "REFUSER", "EN ECHANGE",
     "DO: %s", "%s de %s vient jouer!", "Oeuf Dore!",
     "GROUPE", "Tes Pokemon guerissent!", "Reviens dans %02u:%02u.",
-    "Plus aucun essai.", "Tout depend de ton equipe!", "Fuir? Consomme ton essai!", },
+    "Plus aucun essai.", "Tout depend de ton equipe!", "Fuir? Consomme ton essai!",
+    "BOSS ENRAGE!", "ENRAGE", },
   // ---------------- DE ----------------
   {
     "Entwickelt sich!", "Mampf mampf!", "Gefaellt ihm!", "Hat Hunger!", "Braucht ein Bad!",
@@ -255,7 +258,8 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "JUBELN", "GEJUBELT", "NEUER TAUSCH", "ANNEHMEN", "ABLEHNEN", "IM TAUSCH",
     "OT: %s", "%s von %s spielt mit!", "Goldenes Ei!",
     "GRUPPE", "Deine Pokemon heilen!", "Komm in %02u:%02u wieder.",
-    "Keine Versuche mehr.", "Jetzt liegt es am Team!", "Fliehen? Kostet Versuch!", },
+    "Keine Versuche mehr.", "Jetzt liegt es am Team!", "Fliehen? Kostet Versuch!",
+    "BOSS WUTEND!", "WUTEND", },
   // ---------------- IT ----------------
   {
     "Si evolve!", "Gnam gnam!", "Gli piace!", "Ha fame!", "Vuole un bagno!",
@@ -317,7 +321,8 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "APPLAUDI", "APPLAUDITO", "NUOVO SCAMBIO", "ACCETTA", "RIFIUTA", "IN SCAMBIO",
     "AO: %s", "%s di %s gioca qui!", "Uovo d'Oro!",
     "GRUPPO", "I tuoi Pokemon si curano!", "Torna tra %02u:%02u.",
-    "Nessun tentativo rimasto.", "Ora tocca alla tua squadra!", "Fuggire? Usa il tentativo!", },
+    "Nessun tentativo rimasto.", "Ora tocca alla tua squadra!", "Fuggire? Usa il tentativo!",
+    "BOSS INFURIATO!", "FURIA", },
   // ---------------- PT ----------------
   {
     "Evoluindo!", "Nham nham!", "Ele gosta!", "Esta com fome!", "Precisa de banho!",
@@ -379,7 +384,8 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "APLAUDIR", "APLAUDIDO", "NOVA TROCA", "ACEITAR", "RECUSAR", "EM TROCA",
     "TO: %s", "%s de %s veio brincar!", "Ovo Dourado!",
     "GRUPO", "Seus Pokemon se curam!", "Volte em %02u:%02u.",
-    "Sem mais tentativas.", "Agora e com sua equipe!", "Fugir? Usa sua tentativa!", },
+    "Sem mais tentativas.", "Agora e com sua equipe!", "Fugir? Usa sua tentativa!",
+    "CHEFE ENFURECIDO!", "FURIA", },
   // ---------------- ZH (simplified) ----------------
   // The only rows allowed non-ASCII: glyphs come from cjkfont.h (tools/gen_cjk.py).
   {
@@ -443,7 +449,8 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "送出加油", "已加油", "发起交换", "接受", "拒绝", "交换中",
     "初训家: %s", "%s的%s来玩了!", "黄金蛋!",
     "群组", "你的宝可梦正在恢复!", "请在 %02u:%02u 后再来。",
-    "已无剩余挑战次数。", "现在全看你的队友了!", "撤退? 将消耗本次机会!", },
+    "已无剩余挑战次数。", "现在全看你的队友了!", "撤退? 将消耗本次机会!",
+    "首领暴怒了!", "暴怒", },
   // ---------------- KO ----------------
   {
     "진화 중!", "냠냠!", "좋아해요!", "배고파요!", "목욕이 필요해요!",
@@ -506,7 +513,8 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "응원 보내기", "응원함", "새 교환", "수락", "거절", "교환 중",
     "어버이: %s", "%s의 %s가 놀러왔어요!", "황금 알!",
     "그룹", "포켓몬이 회복 중이에요!", "%02u:%02u 후에 다시 오세요.",
-    "남은 도전 횟수가 없어요.", "이제 팀원들에게 달렸어요!", "후퇴? 도전 횟수가 소모돼요!", },
+    "남은 도전 횟수가 없어요.", "이제 팀원들에게 달렸어요!", "후퇴? 도전 횟수가 소모돼요!",
+    "보스가 폭주했다!", "폭주", },
 };
 
 // Medal names in their three lengths [language][medal].

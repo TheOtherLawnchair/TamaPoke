@@ -1,7 +1,7 @@
 # TamaPoke Private-Group Async Relay Server
 
 Lightweight, self-hostable FastAPI + SQLite (WAL mode) relay for TamaPoke's **Private-Group Async Community** features:
-- **Weekend Co-op Raid Bosses** (53 Gen 1–3 bosses, 70/30 Final Form/Legendary with 12-week no-repeat, locked Lv 73 shared HP scaling, 2 attempts with 24h cooldown, atomic delta damage)
+- **Weekend Co-op Raid Bosses** (53 Gen 1–3 bosses, 70/30 Final Form/Legendary with 12-week no-repeat, locked Lv 73 smoothed shared HP scaling `19.0 × smoothedLv73Hp × activeMembers`, Turn-10 Boss Enrage, 2 attempts with 24h cooldown, atomic delta damage including 0-damage retreats)
 - **Cross-Country Playdates** (fresh trainer & party snapshots rotated across group members)
 - **Care Packages** (1/brother/day: Cheer, Treat, or Gift a Ball)
 - **Curated Milestone Postcards + Cheers** (Shiny, Final-Form Evo, Raid Victory — 72h expiry)

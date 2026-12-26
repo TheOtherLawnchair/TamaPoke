@@ -35,21 +35,22 @@ struct BossCase {
 };
 
 static const BossCase BOSSES[] = {
+  // Format: { bossDex, tier, strongCounters[3], neutralOrSlightlyDisadv[3] }
   // Lower/Mid-offense Final Forms
-  { 356, "Mid Final",  {  94, 229, 248 }, {  68, 143, 130 } },  // Dusclops (Ghost)
-  { 181, "Mid Final",  { 260, 330, 248 }, { 130,   9, 131 } },  // Ampharos (Electric)
-  { 365, "Mid Final",  {  68, 181, 257 }, { 149, 330,   6 } },  // Walrein (Ice/Water)
+  { 356, "Mid Final",  {  94, 229, 248 }, {  68, 130, 149 } },  // Dusclops (Ghost)
+  { 181, "Mid Final",  { 260, 330, 248 }, {  68, 282,   9 } },  // Ampharos (Electric)
+  { 365, "Mid Final",  {  68, 181, 257 }, { 130, 282,   6 } },  // Walrein (Ice/Water)
   // High-offense Final Forms
-  {   6, "High Final", { 248, 260, 142 }, {   3, 212, 254 } },  // Charizard (Fire/Flying)
-  { 248, "High Final", {  68, 260, 257 }, {   6,  94, 157 } },  // Tyranitar (Rock/Dark)
-  { 376, "High Final", {   6, 260, 229 }, { 131,  65, 282 } },  // Metagross (Steel/Psychic)
-  { 373, "High Final", { 131, 365, 149 }, {   3,  68, 257 } },  // Salamence (Dragon/Flying)
+  {   6, "High Final", { 248, 260, 142 }, {  68, 282,   3 } },  // Charizard (Fire/Flying)
+  { 248, "High Final", {  68, 260, 257 }, { 130, 181,   6 } },  // Tyranitar (Rock/Dark)
+  { 376, "High Final", {   6, 260, 229 }, { 130, 181, 282 } },  // Metagross (Steel/Psychic)
+  { 373, "High Final", { 131, 365, 149 }, { 181, 282,   3 } },  // Salamence (Dragon/Flying)
   // Legendaries & Mythicals
-  { 144, "Legendary",  { 248,   6, 181 }, {   3, 149, 330 } },  // Articuno (Ice/Flying)
-  { 382, "Legendary",  { 181, 254,   3 }, {   6, 248, 306 } },  // Kyogre (Water)
-  { 150, "Legendary",  { 248, 229, 212 }, {  68,   3,  94 } },  // Mewtwo (Psychic)
-  { 384, "Legendary",  { 131, 365, 376 }, {   3, 257,  68 } },  // Rayquaza (Dragon/Flying)
-  { 386, "Legendary",  { 248, 229, 212 }, {  68,   3, 130 } },  // Deoxys (Psychic)
+  { 144, "Legendary",  { 248,   6, 181 }, {  68, 282,   3 } },  // Articuno (Ice/Flying)
+  { 382, "Legendary",  { 181, 254,   3 }, {  68, 282,   6 } },  // Kyogre (Water)
+  { 150, "Legendary",  { 248, 229, 212 }, { 130, 181,  68 } },  // Mewtwo (Psychic)
+  { 384, "Legendary",  { 131, 365, 376 }, { 181, 282,   3 } },  // Rayquaza (Dragon/Flying)
+  { 386, "Legendary",  { 248, 229, 212 }, { 130, 181,  68 } },  // Deoxys (Psychic)
 };
 
 static Combatant buildPlayerMon(int16_t dex, uint8_t lvl, uint8_t iv, uint8_t tr) {
@@ -118,6 +119,7 @@ static SimStats runSquadSim(int16_t bossDex, const int16_t team[3],
 
     while (at < 3 && !boss.fainted() && turns < 100) {
       Combatant &you = squad[at];
+      if (boss.raidTurn < 255) boss.raidTurn++;
       uint8_t pmv = playerChooseMove(you, boss);
       uint8_t bmv = aiChooseMove(boss, you, true);
 
@@ -200,10 +202,11 @@ static void printSquadTable(const char *title, int mode) {
 
 int main() {
   printf("Raid Balance Simulator — Real battle.cpp Engine (50 fights x 12 bosses x 3 squads = 1,800 fights)\n");
-  printf("Constants: LV=%d IV=%d TR=%d SPD_MULT=%.2f DMG_MULT=%.2f HP_MULT=%.2f OFF_BASE=%d\n\n",
-         RAID_BOSS_LEVEL, RAID_BOSS_IV, RAID_BOSS_TR,
+  printf("Constants: LV=%d IV=%d ATK_TR=%d DEF_TR=%d SPD_TR=%d SPD_MULT=%.2f DMG_MULT=%.2f HP_MULT=%.2f OFF_BASE=%d BULK_BASE=%d ENRAGE_T=%d(x%.2f)\n\n",
+         RAID_BOSS_LEVEL, RAID_BOSS_IV, RAID_BOSS_ATK_TR, RAID_BOSS_DEF_TR, RAID_BOSS_SPD_TR,
          (double)RAID_BOSS_SPD_MULT, (double)RAID_BOSS_DMG_MULT,
-         (double)RAID_HP_MULT, RAID_OFF_BASELINE);
+         (double)RAID_HP_MULT, RAID_OFF_BASELINE, RAID_BULK_BASELINE,
+         RAID_ENRAGE_TURN, (double)RAID_ENRAGE_STEP);
 
   printf("### Curated Boss Movesets & Effective Stats\n\n");
   printf("| Boss | ATK | DEF | SpA | SpD | SPE | Moves (BP) |\n");

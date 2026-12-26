@@ -6555,10 +6555,17 @@ static void btlResolve(uint8_t yourMove) {
   uint8_t mb = youFirst ? foeMove : yourMove;
 
   uint16_t hp0You = btlYou.hp, hp0Foe = btlFoe.hp;
-  // Mid-fight reboot guard: commit Raid attempt to NVS as Turn 1 executes.
-  if (btlRaid && !btlRaidTurn1Committed) {
-    btlRaidTurn1Committed = true;
-    socialCommitRaidStart(gSocial.raid.weekendKey);
+  // Mid-fight reboot guard + Turn-10 Enrage progression for Weekend Raids.
+  if (btlRaid) {
+    if (btlFoe.raidTurn < 255) btlFoe.raidTurn++;
+    if (!btlRaidTurn1Committed) {
+      btlRaidTurn1Committed = true;
+      socialCommitRaidStart(gSocial.raid.weekendKey);
+    }
+    if (btlFoe.raidTurn == RAID_ENRAGE_TURN) {
+      sfxPlay(SFX_DENY);
+      btlSay("%s", T(S_RAID_ENRAGED));
+    }
   }
   battleAct(*a, *b, ma, lg);
   btlNarrate(*a, *b, lg);
@@ -6685,11 +6692,20 @@ static void btlSide(int tx, int ty, int sx, int sy, const Combatant &c, uint8_t 
   // Plate is 190 wide; rows: name+level, HP bar, then numbers/status (both
   // sides show numeric HP).
   int ph = 68;
-  gfx->fillRoundRect(tx - 8, ty - 8, 190, ph, 8, UI_BG_DAY);
-  gfx->drawRoundRect(tx - 8, ty - 8, 190, ph, 8, UI_INK);
+  bool enraged = (who == 1 && btlRaid && c.raidEnraged());
+  uint32_t now = millis();
+  uint16_t pulseCol = ((now / 260) % 2) ? C565(0xe6, 0x24, 0x2a) : C565(0xff, 0x70, 0x30);
+  gfx->fillRoundRect(tx - 8, ty - 8, 190, ph, 8, enraged ? C565(0xff, 0xee, 0xec) : UI_BG_DAY);
+  gfx->drawRoundRect(tx - 8, ty - 8, 190, ph, 8, enraged ? pulseCol : UI_INK);
+  if (enraged) {
+    gfx->drawRoundRect(tx - 9, ty - 9, 192, ph + 2, 9, pulseCol);
+    // Compact crimson ENRAGED tag anchored to the top-right edge of the boss plate
+    gfx->fillRoundRect(tx + 112, ty - 22, 70, 15, 5, pulseCol);
+    uiTextFit(UIF_TINY, tx + 147, ty - 11, T(S_RAID_ENRAGED_TAG), UI_WHITE, 1, 64);
+  }
   char l[28];
   snprintf(l, sizeof(l), "%s Lv.%u", c.name, c.level);
-  uiTextFit(UIF_TINY, tx, ty + 12, l, UI_INK, 0, 174);
+  uiTextFit(UIF_TINY, tx, ty + 12, l, enraged ? C565(0xa8, 0x10, 0x18) : UI_INK, 0, 174);
   uiText(UIF_TINY, tx, ty + 32, "HP", UI_BAR_WARN, 0);
   btlHpBar(tx + 26, ty + 20, 148, c, btlHpShown[who]);
   char hp[16];
@@ -6702,7 +6718,9 @@ static void btlSide(int tx, int ty, int sx, int sy, const Combatant &c, uint8_t 
   }
   // a platform under each creature, so they stand in the scene rather than
   // floating over it
-  uint32_t now = millis();
+  if (enraged) {
+    gfx->drawCircle(sx + 24, sy + 52, 42 + (int)((now / 180) % 4), pulseCol);
+  }
   int ox = 0, oy = 0;
   bool flash = false;
   if (now < btlFaintUntil[who]) {          // sinks out of frame as it faints

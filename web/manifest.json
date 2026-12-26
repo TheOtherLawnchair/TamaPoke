@@ -27,6 +27,6 @@
     }
   ],
   "app_path": "firmware/app.bin",
-  "app_size": 2342288,
-  "sha256": "5e800e0c894f9f55ea9bf9da787d1542b5529e7fd1f6d4c273a002a0cebf331b"
+  "app_size": 2369024,
+  "sha256": "a74a87b692b893853ef855a93f41f6ed45513562fc2629d43ecbea1a441b97cc"
 }

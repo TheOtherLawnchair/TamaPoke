@@ -62,10 +62,14 @@ def test_raid_pool_composition_and_no_repeat():
     # Snorlax (#143), Slaking (#289), Blissey (#242) strictly excluded
     for banned in (143, 242, 289):
         assert banned not in BOSS_BY_DEX
-    # Standard Lv 73 HP matches battle.cpp: bHp + 73 + (22*73)//100 + 10 = bHp + 99
-    assert standard_lv73_hp(78) == 177  # Charizard
-    assert compute_boss_max_hp(6, 1) == round(4.5 * 177 * 1)
-    assert compute_boss_max_hp(6, 3) == round(4.5 * 177 * 3)
+    # Smoothed Lv 73 HP matches battle.cpp: effHp = (bHp + 95 + 1) // 2; stdLv73Hp = effHp + 99
+    assert standard_lv73_hp(78) == 186   # Charizard: (78+96)//2 + 99 = 87 + 99 = 186
+    assert standard_lv73_hp(40) == 167   # Dusclops:  (40+96)//2 + 99 = 68 + 99 = 167
+    assert standard_lv73_hp(50) == 172   # Deoxys:    (50+96)//2 + 99 = 73 + 99 = 172
+    assert standard_lv73_hp(106) == 200  # Mewtwo:    (106+96)//2 + 99 = 101 + 99 = 200
+    assert compute_boss_max_hp(6, 1) == round(19.0 * 186 * 1)
+    assert compute_boss_max_hp(6, 3) == round(19.0 * 186 * 3)
+    assert compute_boss_max_hp(150, 3) == 11400
 
     # 12-week no-repeat check & ~70/30 weighting
     rng = random.Random(12345)

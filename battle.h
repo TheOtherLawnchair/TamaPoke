@@ -11,7 +11,8 @@
 
 // --- Tunable Weekend Raid Boss Balance Constants ---
 // Single source of truth shared by battle.cpp, firmware UI, and tools/raid_sim.cpp.
-// Keep RAID_HP_MULT and RAID_BOSS_HP_IV in sync with server/app/raid_pool.py.
+// Keep RAID_HP_MULT, RAID_BOSS_HP_IV, and RAID_BULK_BASELINE in sync with
+// server/app/raid_pool.py.
 #ifndef RAID_BOSS_LEVEL
 #define RAID_BOSS_LEVEL      73
 #endif
@@ -19,22 +20,37 @@
 #define RAID_BOSS_IV         16
 #endif
 #ifndef RAID_BOSS_HP_IV
-#define RAID_BOSS_HP_IV      22       // standardLv73Hp = bHp + 73 + (22*73)/100 + 10 = bHp + 99
+#define RAID_BOSS_HP_IV      22       // stdLv73Hp = effHp + 73 + (22*73)/100 + 10 = effHp + 99
 #endif
-#ifndef RAID_BOSS_TR
-#define RAID_BOSS_TR          0       // zero ATK/DEF/SPD training; shared HP is its bulk
+#ifndef RAID_BOSS_ATK_TR
+#define RAID_BOSS_ATK_TR      0       // zero offensive training
+#endif
+#ifndef RAID_BOSS_DEF_TR
+#define RAID_BOSS_DEF_TR     15       // light defensive training so counters don't shred 400+/turn
+#endif
+#ifndef RAID_BOSS_SPD_TR
+#define RAID_BOSS_SPD_TR      0       // zero speed training
 #endif
 #ifndef RAID_BOSS_SPD_MULT
 #define RAID_BOSS_SPD_MULT   0.65f    // heavy speed penalty so fast/trained players act first
 #endif
 #ifndef RAID_BOSS_DMG_MULT
-#define RAID_BOSS_DMG_MULT   0.60f    // outgoing boss damage scalar (tuned via tools/raid_sim)
+#define RAID_BOSS_DMG_MULT   0.65f    // outgoing boss damage scalar for Turns 1..9
 #endif
 #ifndef RAID_HP_MULT
-#define RAID_HP_MULT         4.50f    // shared HP = round(RAID_HP_MULT * stdLv73Hp * members)
+#define RAID_HP_MULT        19.00f    // shared HP = round(RAID_HP_MULT * stdLv73Hp * members)
 #endif
 #ifndef RAID_OFF_BASELINE
-#define RAID_OFF_BASELINE    100      // offense compression anchor: round(0.5*base + 0.5*100)
+#define RAID_OFF_BASELINE    100      // offense smoothing anchor: (base + 100 + 1) / 2
+#endif
+#ifndef RAID_BULK_BASELINE
+#define RAID_BULK_BASELINE    95      // HP/DEF/SpD smoothing anchor: (base + 95 + 1) / 2
+#endif
+#ifndef RAID_ENRAGE_TURN
+#define RAID_ENRAGE_TURN      10      // full turn number when Boss Enrage activates
+#endif
+#ifndef RAID_ENRAGE_STEP
+#define RAID_ENRAGE_STEP     1.50f    // multiplicative damage ramp per enraged turn (1.5^(turn-9))
 #endif
 
 enum : uint8_t { SI_ATK = 0, SI_DEF, SI_SPA, SI_SPD, SI_SPE, SI_COUNT };
@@ -55,16 +71,19 @@ struct Combatant {
   bool recharge = false;     // EF_RECHARGE spent this creature's next turn
   uint8_t charging = 0;      // EF_CHARGE move already wound up
   bool shiny = false;        // which sprite variant to stream
-  bool isRaidBoss = false;   // applies RAID_BOSS_DMG_MULT to outgoing attacks only
+  bool isRaidBoss = false;   // applies RAID_BOSS_DMG_MULT + Turn-10 Enrage
+  uint8_t raidTurn = 0;      // 1-indexed raid attempt turn counter (Enrage at >= 10)
   char name[12] = "";
 
   bool fainted() const { return hp == 0; }
+  bool raidEnraged() const { return isRaidBoss && raidTurn >= RAID_ENRAGE_TURN; }
 };
 
 void combatantFromPet(Combatant &c, const Pet &p);
 void combatantFromParty(Combatant &c, const PartyMon &m);
 uint16_t raidStandardLv73Hp(int16_t bossDex);
 uint16_t raidBossMaxHp(int16_t bossDex, uint8_t activeMembers);
+float raidEnrageMult(uint8_t raidTurn);
 void combatantForRaidBoss(Combatant &c, int16_t bossDex, uint16_t curHp, uint16_t maxHp);
 
 // What one action did, so the UI can narrate it without recomputing anything.

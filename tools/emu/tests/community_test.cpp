@@ -298,30 +298,37 @@ int main() {
   }
 
   // -------------------------------------------------------------------------
-  // 7. Rebalanced Lv 73 Raid Boss Stats, Speed, Curated Moves & DMG Scalar
+  // 7. Rebalanced Lv 73 Raid Boss Stats, Bulk Smoothing, Curated Moves & Enrage
   // -------------------------------------------------------------------------
   {
     Combatant boss;
-    combatantForRaidBoss(boss, 150, 0, 0);  // Mewtwo (bHp=106 -> std Lv73 HP = 106+99 = 205)
-    ck(boss.level == 73 && boss.maxHp == 205 && boss.isRaidBoss,
-       "Lv 73 Raid Boss Mewtwo standard HP matches server formula (bHp+99=205) and sets isRaidBoss");
-    ck(raidBossMaxHp(150, 3) == 2768,
-       "raidBossMaxHp(Mewtwo, 3) matches server round(4.5 * 205 * 3) = 2768");
+    // Mewtwo: bHp=106 -> effHp=(106+95+1)/2=101 -> stdLv73Hp = 101+99 = 200
+    // 3P Max HP = round(19.0 * 200 * 3) = 11400
+    combatantForRaidBoss(boss, 150, 0, 0);
+    ck(boss.level == 73 && boss.maxHp == 200 && boss.isRaidBoss && boss.raidTurn == 0,
+       "Lv 73 Raid Boss Mewtwo smoothed HP matches server formula (effHp+99=200) and sets isRaidBoss");
+    ck(raidStandardLv73Hp(356) == 167 && raidStandardLv73Hp(386) == 172 &&
+       raidStandardLv73Hp(6) == 186 && raidBossMaxHp(150, 3) == 11400,
+       "Smoothed stdLv73Hp (Dusclops=167, Deoxys=172, Charizard=186) & 3P MaxHP match server");
 
-    // Verify zero training, IV=16, compressed ATK/SpA toward 100, 0.65x Speed
+    // Verify ATK_TR=0, DEF_TR=15, SPD_TR=0, IV=16, offense->100, bulk->95, 0.65x Speed
     uint16_t lvIv = 73 + (16 * 73) / 100;  // 84
-    uint16_t expSpA = (DEX_TBL[150].bSpA + 100 + 1) / 2 + lvIv;  // (154+101)/2 + 84 = 211
-    uint16_t expSpe = (uint16_t)((float)(DEX_TBL[150].bSpe + lvIv) * RAID_BOSS_SPD_MULT + 0.5f);
-    ck(boss.base[SI_SPA] == expSpA && boss.base[SI_SPE] == expSpe,
-       "Raid Boss applies zero training, offense compression toward 100, and 0.65x Speed");
+    uint16_t expSpA = (DEX_TBL[150].bSpA + 100 + 1) / 2 + lvIv + RAID_BOSS_ATK_TR;
+    uint16_t expDef = (DEX_TBL[150].bDef + 95 + 1) / 2 + lvIv + RAID_BOSS_DEF_TR;
+    uint16_t expSpD = (DEX_TBL[150].bSpD + 95 + 1) / 2 + lvIv + RAID_BOSS_DEF_TR;
+    uint16_t expSpe = (uint16_t)((float)(DEX_TBL[150].bSpe + lvIv + RAID_BOSS_SPD_TR) * RAID_BOSS_SPD_MULT + 0.5f);
+    ck(boss.base[SI_SPA] == expSpA && boss.base[SI_DEF] == expDef &&
+       boss.base[SI_SPD] == expSpD && boss.base[SI_SPE] == expSpe,
+       "Raid Boss applies ATK_TR=0, DEF_TR=15, bulk/offense smoothing, and 0.65x Speed");
 
     // Verify curated moveset across representative bosses: 4 valid moves, no >90 BP nukes,
-    // no recharge/charge/heal/self-buff moves, and slot 3 is a foe-targeting debuff.
+    // no recharge/charge/heal/self-buff moves, slot 3 is a foe-targeting debuff,
+    // and Psychic bosses (Mewtwo/Deoxys) carry non-Dark/non-Ghost coverage.
     static const int16_t sampleBosses[] = { 356, 181, 365, 6, 248, 376, 373, 144, 382, 150, 384, 386 };
-    bool kitOk = true;
+    bool kitOk = true, psychCovOk = true;
     for (int16_t bd : sampleBosses) {
       Combatant b;
-      combatantForRaidBoss(b, bd, 2000, 2000);
+      combatantForRaidBoss(b, bd, 10000, 10000);
       for (int m = 0; m < MOVE_SLOTS; m++) {
         uint8_t mv = b.moves[m];
         if (!mv || mv >= MOVE_COUNT) { kitOk = false; break; }
@@ -331,23 +338,72 @@ int main() {
         if (m < 3 && (me.cat == MC_STATUS || me.power > 90 || me.power < 40)) kitOk = false;
         if (m == 3 && !(me.cat == MC_STATUS && me.effect == EF_STAGE && me.target == TG_FOE)) kitOk = false;
       }
+      if (bd == 150 || bd == 386) {
+        uint8_t covType = MOVE_TBL[b.moves[2]].type;
+        if (covType == T_DARK || covType == T_GHOST) psychCovOk = false;
+      }
     }
     ck(kitOk, "All 12 representative Raid Bosses get 3 attacks (<=90 BP, no nukes) + 1 debuff move");
+    ck(psychCovOk, "Psychic Raid Bosses (Mewtwo, Deoxys) carry non-Dark/non-Ghost coverage");
 
-    // Verify RAID_BOSS_DMG_MULT scales outgoing Raid Boss damage vs normal combatant
+    // Verify RAID_BOSS_DMG_MULT & Turn-10 Enrage scaling (1.5x, 2.25x) + immunity/resist bypass
     Combatant normalMewtwo = boss;
     normalMewtwo.isRaidBoss = false;
-    Pet defender; defender.begin(); defender.dbgHatchAs(143, false);
+    Pet defender; defender.begin(); defender.dbgHatchAs(143, false);  // Snorlax (Normal: 1.0x vs Psychic)
     defender.ageMinutes = 72UL * MINUTES_PER_LEVEL;
     Combatant defC; combatantFromPet(defC, defender);
-    uint16_t dNorm = battleDamage(normalMewtwo, defC, boss.moves[0], false, 236);
-    uint16_t dRaid = battleDamage(boss, defC, boss.moves[0], false, 236);
-    uint16_t expRaid = (uint16_t)((float)dNorm * RAID_BOSS_DMG_MULT + 0.5f);
-    ck(dRaid == expRaid && dRaid < dNorm,
-       "RAID_BOSS_DMG_MULT cleanly scales outgoing Raid Boss damage");
+    uint16_t dNorm = battleDamage(normalMewtwo, defC, MV_PSYCHIC, false, 236);
+    boss.raidTurn = 9;
+    uint16_t dT9 = battleDamage(boss, defC, MV_PSYCHIC, false, 236);
+    uint16_t expT9 = (uint16_t)((float)dNorm * RAID_BOSS_DMG_MULT + 0.5f);
+    boss.raidTurn = 10;
+    uint16_t dT10 = battleDamage(boss, defC, MV_PSYCHIC, false, 236);
+    uint16_t expT10 = (uint16_t)((float)dNorm * RAID_BOSS_DMG_MULT * 1.5f + 0.5f);
+    boss.raidTurn = 11;
+    uint16_t dT11 = battleDamage(boss, defC, MV_PSYCHIC, false, 236);
+    uint16_t expT11 = (uint16_t)((float)dNorm * RAID_BOSS_DMG_MULT * 2.25f + 0.5f);
+    ck(dT9 == expT9 && dT10 == expT10 && dT11 == expT11 && dT10 > dT9 && dT11 > dT10,
+       "Turn-10 Enrage scales outgoing damage by 1.5x (T10) and 2.25x (T11)");
 
-    combatantForRaidBoss(boss, 150, 1800, 2768);
-    ck(boss.maxHp == 2768 && boss.hp == 1800,
+    // Immunity bypass (Dark vs Psychic: 0x -> 1.0x when Enraged), resistance bypass (Psychic vs Psychic: 0.5x -> 1.0x),
+    // and super-effective preservation (Fighting vs Psychic: 2.0x preserved).
+    boss.hp = boss.maxHp;  // ensure boss is not fainted before calling battleAct()
+    Pet darkDef; darkDef.begin(); darkDef.dbgHatchAs(229, false); darkDef.ageMinutes = 72UL * MINUTES_PER_LEVEL;
+    Combatant darkC; combatantFromPet(darkC, darkDef);
+    boss.raidTurn = 9;
+    uint16_t darkT9 = battleDamage(boss, darkC, MV_PSYCHIC, false, 236);
+    boss.raidTurn = 10;
+    uint16_t darkT10 = battleDamage(boss, darkC, MV_PSYCHIC, false, 236);
+    TurnLog elg;
+    battleAct(boss, darkC, MV_PSYCHIC, elg);
+    ck(darkT9 == 0 && darkT10 > 0 && !elg.immune && elg.effPct == 100 && elg.damage > 0,
+       "Turn-10 Enrage bypasses Dark immunity to Psychic (0x -> 1.0x neutral)");
+
+    Pet psychDef; psychDef.begin(); psychDef.dbgHatchAs(65, false); psychDef.ageMinutes = 72UL * MINUTES_PER_LEVEL;
+    Combatant psychC; combatantFromPet(psychC, psychDef);
+    boss.raidTurn = 9;
+    uint16_t resT9 = battleDamage(boss, psychC, MV_PSYCHIC, false, 236);
+    boss.raidTurn = 10;
+    uint16_t resT10 = battleDamage(boss, psychC, MV_PSYCHIC, false, 236);
+    ck(resT10 >= resT9 * 2, "Turn-10 Enrage bypasses 0.5x resistance to 1.0x neutral (plus 1.5x ramp)");
+
+    Pet fightDef; fightDef.begin(); fightDef.dbgHatchAs(68, false); fightDef.ageMinutes = 72UL * MINUTES_PER_LEVEL;
+    Combatant fightC; combatantFromPet(fightC, fightDef);
+    boss.raidTurn = 10;
+    TurnLog selg;
+    battleAct(boss, fightC, MV_PSYCHIC, selg);
+    ck(selg.effPct == 200 && selg.damage > 0, "Turn-10 Enrage preserves 2.0x super-effective multiplier");
+
+    // Raid Boss Burn chip scales off single-player Lv 73 HP (~25), not 11,400 shared HP (~712)
+    combatantForRaidBoss(boss, 150, 11400, 11400);
+    boss.ailment = AIL_BURN;
+    TurnLog blg;
+    battleEndTurn(boss, blg);
+    ck(blg.damage == raidStandardLv73Hp(150) / 8 && blg.damage < 50,
+       "Raid Boss Burn chip scales off single-player Lv 73 HP (prevents 600+/turn exploit)");
+
+    combatantForRaidBoss(boss, 150, 8000, 11400);
+    ck(boss.maxHp == 11400 && boss.hp == 8000,
        "Raid Boss honors shared group maxHp and remaining curHp");
   }
 

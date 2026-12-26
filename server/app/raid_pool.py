@@ -82,12 +82,16 @@ BOSS_BY_DEX = {b.dex: b for b in RAID_BOSSES}
 FINAL_FORM_BOSSES = tuple(b for b in RAID_BOSSES if not b.is_legendary)
 LEGENDARY_BOSSES = tuple(b for b in RAID_BOSSES if b.is_legendary)
 NO_REPEAT_WEEKS = 12
-RAID_HP_MULT = 4.50
+RAID_BULK_BASELINE = 95
+RAID_HP_MULT = 19.00
 
 
 def standard_lv73_hp(b_hp: int) -> int:
-    """Matches raidStandardLv73Hp() in battle.cpp: bHp + 73 + (22*73)//100 + 10."""
-    return b_hp + 73 + (22 * 73) // 100 + 10
+    """Matches raidStandardLv73Hp() in battle.cpp:
+    effHp = (bHp + 95 + 1) // 2; return effHp + 73 + (22*73)//100 + 10.
+    """
+    eff_hp = (b_hp + RAID_BULK_BASELINE + 1) // 2
+    return eff_hp + 73 + (22 * 73) // 100 + 10
 
 
 def compute_boss_max_hp(dex: int, active_members: int) -> int:
