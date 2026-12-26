@@ -33,27 +33,163 @@ void combatantFromParty(Combatant &c, const PartyMon &m) {
   snprintf(c.name, sizeof(c.name), "%s", nm);
 }
 
+uint16_t raidStandardLv73Hp(int16_t bossDex) {
+  if (bossDex < 1 || bossDex > DEX_COUNT) bossDex = 150;
+  return (uint16_t)DEX_TBL[bossDex].bHp + RAID_BOSS_LEVEL +
+         (uint16_t)(RAID_BOSS_HP_IV * RAID_BOSS_LEVEL) / 100 + 10;
+}
+
+uint16_t raidBossMaxHp(int16_t bossDex, uint8_t activeMembers) {
+  uint8_t members = activeMembers < 1 ? 1 : activeMembers;
+  float hp = RAID_HP_MULT * (float)raidStandardLv73Hp(bossDex) * (float)members;
+  if (hp > 65535.0f) hp = 65535.0f;
+  return (uint16_t)(hp + 0.5f);
+}
+
+static bool raidMoveForbidden(uint8_t mv) {
+  if (!mv || mv >= MOVE_COUNT) return true;
+  const MoveEntry &m = MOVE_TBL[mv];
+  if (m.effect == EF_RECHARGE || m.effect == EF_CHARGE ||
+      m.effect == EF_FIXED || m.effect == EF_FIXED_LVL ||
+      m.effect == EF_HEAL) return true;
+  if (m.cat == MC_STATUS) {
+    // Only allow debuffs targeting the foe (never Swords Dance / Nasty Plot / Recover).
+    return !(m.effect == EF_STAGE && m.target == TG_FOE);
+  }
+  return m.power > 90 || m.power < 40;
+}
+
+static bool raidKnows(const uint8_t moves[MOVE_SLOTS], uint8_t mv) {
+  for (int i = 0; i < MOVE_SLOTS; i++) if (moves[i] == mv) return true;
+  return false;
+}
+
+// Curated 4-move raid boss kit:
+//   Slots 0-1: 2 STAB attacks in 65-90 BP (distinct types if dual-type)
+//   Slot 2:    1 coverage attack in 65-85 BP
+//   Slot 3:    1 utility/debuff move (Growl / Leer / Screech / String Shot)
+static void pickRaidBossMoves(int16_t bossDex, uint8_t out[MOVE_SLOTS]) {
+  for (int i = 0; i < MOVE_SLOTS; i++) out[i] = 0;
+  const DexEntry &d = DEX_TBL[bossDex];
+  bool preferPhys = (d.bAtk >= d.bSpA);
+  uint8_t nLearn = learnCount(bossDex);
+
+  auto scoreAtk = [&](uint8_t mv, uint8_t minP, uint8_t maxP) -> int16_t {
+    if (raidMoveForbidden(mv)) return -1;
+    const MoveEntry &m = MOVE_TBL[mv];
+    if (m.cat == MC_STATUS) return -1;
+    if (m.power < minP || m.power > maxP) return -1;
+    int16_t sc = (int16_t)m.power;
+    bool matchesPref = (preferPhys && m.cat == MC_PHYS) || (!preferPhys && m.cat == MC_SPEC);
+    if (matchesPref) sc += 25;
+    if (m.effect == EF_RECOIL) sc -= 12;
+    return sc;
+  };
+
+  auto pickBestFromLearn = [&](bool wantStab, uint8_t wantType, uint8_t minP, uint8_t maxP) -> uint8_t {
+    uint8_t best = 0; int16_t bestSc = -1;
+    for (uint8_t i = 0; i < nLearn; i++) {
+      uint8_t mv = learnMove(bossDex, i);
+      if (raidKnows(out, mv)) continue;
+      const MoveEntry &m = MOVE_TBL[mv];
+      bool isStab = (m.type == d.type1 || m.type == d.type2);
+      if (wantStab != isStab) continue;
+      if (wantType != T_NONE && m.type != wantType) continue;
+      int16_t sc = scoreAtk(mv, minP, maxP);
+      if (sc > bestSc) { bestSc = sc; best = mv; }
+    }
+    return best;
+  };
+
+  auto pickBestFromTable = [&](bool wantStab, uint8_t wantType, uint8_t minP, uint8_t maxP) -> uint8_t {
+    uint8_t best = 0; int16_t bestSc = -1;
+    for (uint8_t mv = 1; mv < MOVE_COUNT; mv++) {
+      if (raidKnows(out, mv)) continue;
+      const MoveEntry &m = MOVE_TBL[mv];
+      bool isStab = (m.type == d.type1 || m.type == d.type2);
+      if (wantStab != isStab) continue;
+      if (wantType != T_NONE && m.type != wantType) continue;
+      int16_t sc = scoreAtk(mv, minP, maxP);
+      if (sc > bestSc) { bestSc = sc; best = mv; }
+    }
+    return best;
+  };
+
+  // Slot 0: Primary STAB (65-90 BP from learnset, fallback to table)
+  out[0] = pickBestFromLearn(true, d.type1, 65, 90);
+  if (!out[0]) out[0] = pickBestFromLearn(true, T_NONE, 65, 90);
+  if (!out[0]) out[0] = pickBestFromTable(true, d.type1, 65, 90);
+  if (!out[0]) out[0] = pickBestFromTable(true, T_NONE, 55, 90);
+
+  // Slot 1: Secondary STAB (prefer type2 if dual-type, else 2nd STAB 65-90 BP)
+  if (d.type2 != T_NONE) {
+    out[1] = pickBestFromLearn(true, d.type2, 65, 90);
+    if (!out[1]) out[1] = pickBestFromTable(true, d.type2, 65, 90);
+  }
+  if (!out[1]) out[1] = pickBestFromLearn(true, T_NONE, 65, 90);
+  if (!out[1]) out[1] = pickBestFromTable(true, T_NONE, 65, 90);
+  if (!out[1]) out[1] = pickBestFromLearn(false, T_NONE, 65, 85);
+  if (!out[1]) out[1] = pickBestFromTable(false, T_NONE, 65, 85);
+
+  // Slot 2: Coverage attack (65-85 BP non-STAB from learnset, fallback to table)
+  out[2] = pickBestFromLearn(false, T_NONE, 65, 85);
+  if (!out[2]) out[2] = pickBestFromLearn(false, T_NONE, 60, 90);
+  if (!out[2]) {
+    static const uint8_t COV_FB[] = {
+      MV_BODY_SLAM, MV_CRUNCH, MV_DARK_PULSE, MV_SHADOW_BALL,
+      MV_ROCK_SLIDE, MV_ICE_PUNCH, MV_THUNDERPUNCH, MV_FIRE_PUNCH
+    };
+    for (uint8_t k = 0; k < sizeof(COV_FB); k++) {
+      uint8_t mv = COV_FB[k];
+      const MoveEntry &m = MOVE_TBL[mv];
+      if (!raidKnows(out, mv) && m.type != d.type1 && m.type != d.type2) {
+        out[2] = mv; break;
+      }
+    }
+  }
+
+  // Slot 3: Utility / debuff move (from learnset if available, else deterministic debuff)
+  for (uint8_t i = 0; i < nLearn; i++) {
+    uint8_t mv = learnMove(bossDex, i);
+    if (mv && mv < MOVE_COUNT && !raidMoveForbidden(mv) && MOVE_TBL[mv].cat == MC_STATUS) {
+      out[3] = mv;
+      break;
+    }
+  }
+  if (!out[3]) {
+    static const uint8_t UTIL_FB[3] = { MV_GROWL, MV_LEER, MV_SCREECH };
+    out[3] = UTIL_FB[(uint16_t)bossDex % 3];
+  }
+}
+
 void combatantForRaidBoss(Combatant &c, int16_t bossDex, uint16_t curHp, uint16_t maxHp) {
   if (bossDex < 1 || bossDex > DEX_COUNT) bossDex = 150;
-  // Locked Level 73 Boss: IVs = 22 across all stats, training = 38 (vit +10),
-  // 4 strongest STAB/coverage moves from the species' real learnset.
-  // Uses a scratch Pet (opened == false) so NVS is never touched.
-  Pet tmp;
-  tmp.speciesId = bossDex;
-  tmp.ageMinutes = 72UL * MINUTES_PER_LEVEL;  // Lv 73
-  tmp.ivAtk = tmp.ivDef = tmp.ivSpe = tmp.ivHp = 22;
-  tmp.trAtk = tmp.trDef = tmp.trSpe = 38;
-  tmp.shiny = false;
-  tmp.relearnFromLevel();
-  uint16_t stdHp = tmp.vitStat();
+  const DexEntry &d = DEX_TBL[bossDex];
+
+  // Zero training, moderate IV (RAID_BOSS_IV), compressed ATK/SpA toward 100,
+  // and heavy Speed penalty (RAID_BOSS_SPD_MULT).
+  uint16_t effBaseAtk = (uint16_t)((d.bAtk + RAID_OFF_BASELINE + 1) / 2);
+  uint16_t effBaseSpA = (uint16_t)((d.bSpA + RAID_OFF_BASELINE + 1) / 2);
+  uint16_t lvIv = RAID_BOSS_LEVEL + (uint16_t)(RAID_BOSS_IV * RAID_BOSS_LEVEL) / 100 + RAID_BOSS_TR;
+
+  uint16_t atk = effBaseAtk + lvIv;
+  uint16_t spa = effBaseSpA + lvIv;
+  uint16_t def = (uint16_t)d.bDef + lvIv;
+  uint16_t spd = (uint16_t)d.bSpD + lvIv;
+  uint16_t rawSpe = (uint16_t)d.bSpe + lvIv;
+  uint16_t spe = (uint16_t)((float)rawSpe * RAID_BOSS_SPD_MULT + 0.5f);
+  if (spe < 1) spe = 1;
+
+  uint16_t stdHp = raidStandardLv73Hp(bossDex);
   uint16_t hpMax = maxHp > 0 ? maxHp : stdHp;
   uint16_t hpCur = curHp > hpMax ? hpMax : curHp;
-  fill(c, bossDex, 73, hpMax, tmp.atkStat(), tmp.defStat(),
-       tmp.spaStat(), tmp.spdStat(), tmp.speStat());
+
+  fill(c, bossDex, RAID_BOSS_LEVEL, hpMax, atk, def, spa, spd, spe);
   c.hp = hpCur;
-  for (int i = 0; i < MOVE_SLOTS; i++) c.moves[i] = tmp.moves[i];
+  c.isRaidBoss = true;
+  pickRaidBossMoves(bossDex, c.moves);
   c.shiny = false;
-  snprintf(c.name, sizeof(c.name), "%s", DEX_TBL[bossDex].name);
+  snprintf(c.name, sizeof(c.name), "%s", d.name);
 }
 
 // ---------- stat stages ----------
@@ -107,6 +243,9 @@ uint16_t battleDamage(const Combatant &atk, const Combatant &def, uint8_t mv,
   dmg = dmg * eff / 100;
   if (eff == 0) return 0;               // immune: no chip, no minimum
   dmg = dmg * roll / 255;
+  if (atk.isRaidBoss) {
+    dmg = (uint32_t)((float)dmg * RAID_BOSS_DMG_MULT + 0.5f);
+  }
   return dmg < 1 ? 1 : (dmg > 65535 ? 65535 : (uint16_t)dmg);
 }
 
@@ -272,6 +411,22 @@ uint8_t aiChooseMove(const Combatant &self, const Combatant &foe, bool smart) {
     if (self.moves[i] && self.moves[i] < MOVE_COUNT) legal[n++] = self.moves[i];
   if (!n) return 0;
   if (!smart) return legal[random(n)];
+
+  // Raid Bosses mix in their utility/debuff move ~20% of the time so fights
+  // feel dynamic instead of pure attack spam (unless target is already -4).
+  if (self.isRaidBoss) {
+    for (uint8_t i = 0; i < n; i++) {
+      const MoveEntry &m = MOVE_TBL[legal[i]];
+      if (m.cat == MC_STATUS && m.effect == EF_STAGE && m.target == TG_FOE) {
+        static const uint8_t BIT[SI_COUNT] = { ST_ATK, ST_DEF, ST_SPA, ST_SPD, ST_SPE };
+        int stacked = 0;
+        for (int k = 0; k < SI_COUNT; k++)
+          if (m.statMask & BIT[k]) stacked += -foe.stage[k];
+        if (stacked < 4 && random(100) < 20) return legal[i];
+        break;
+      }
+    }
+  }
 
   int16_t bestScore = -32768;
   uint8_t best = legal[0];

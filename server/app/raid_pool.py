@@ -82,17 +82,18 @@ BOSS_BY_DEX = {b.dex: b for b in RAID_BOSSES}
 FINAL_FORM_BOSSES = tuple(b for b in RAID_BOSSES if not b.is_legendary)
 LEGENDARY_BOSSES = tuple(b for b in RAID_BOSSES if b.is_legendary)
 NO_REPEAT_WEEKS = 12
+RAID_HP_MULT = 4.50
 
 
 def standard_lv73_hp(b_hp: int) -> int:
-    """Matches Pet::vitStat() / Party::vitOf() at Lv 73, IV 22, tr 10."""
+    """Matches raidStandardLv73Hp() in battle.cpp: bHp + 73 + (22*73)//100 + 10."""
     return b_hp + 73 + (22 * 73) // 100 + 10
 
 
 def compute_boss_max_hp(dex: int, active_members: int) -> int:
-    """Shared weekend raid boss HP: round(4.5 * standardLv73Hp * max(1, active))."""
+    """Shared weekend raid boss HP: round(RAID_HP_MULT * standardLv73Hp * max(1, active))."""
     spec = BOSS_BY_DEX[dex]
-    return int(round(4.5 * standard_lv73_hp(spec.b_hp) * max(1, active_members)))
+    return int(round(RAID_HP_MULT * standard_lv73_hp(spec.b_hp) * max(1, active_members)))
 
 
 def pick_raid_boss(

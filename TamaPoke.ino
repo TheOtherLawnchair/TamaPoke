@@ -169,6 +169,7 @@ char tradeOfferToDev[20] = "";
 bool boxTradeOfferMode = false;
 char boxTradeAcceptId[25] = "";
 bool btlRaid = false;
+bool btlRaidTurn1Committed = false;
 uint16_t btlRaidStartHp = 0;
 
 // Explore (Field Trip) screen: travel to any of the 7 biomes (-10 ENE) or
@@ -935,6 +936,9 @@ void setup() {
   pet.syncClock(e);
   otaLoad();
   socialLoad();
+  if (socialRecoverCommittedRaid(rtcEpoch()) && gSocialCfg.configured()) {
+    socialTriggerSync(pet, party, e, false);
+  }
   if (quietOtaBoot) pet.setScreenOff(true);
 
   audioBegin(!quietOtaBoot);  // ES8311 + I2S + amplifier (skip jingle on 3 AM silent OTA boot)
@@ -6480,10 +6484,9 @@ static void btlLinkPoll() {
     btlWon = lan.youWon;
     if (btlRaid) {
       uint32_t dmg = btlRaidStartHp > btlFoe.hp ? (uint32_t)(btlRaidStartHp - btlFoe.hp) : 0;
-      if (dmg > 0) {
-        socialQueueRaidDamage(dmg);
-        socialTriggerSync(pet, party, rtcEpoch(), true);
-      }
+      socialFinishRaidAttempt(dmg, rtcEpoch());
+      btlRaidTurn1Committed = false;
+      socialTriggerSync(pet, party, rtcEpoch(), true);
       audioMusic(btlWon ? MUS_VICTORY : MUS_NONE);
       if (btlWon) sfxPlay(SFX_VICTORY);
       btlSay("Dealt %u dmg to %s!", (unsigned)dmg, btlFoe.name);
@@ -6552,6 +6555,11 @@ static void btlResolve(uint8_t yourMove) {
   uint8_t mb = youFirst ? foeMove : yourMove;
 
   uint16_t hp0You = btlYou.hp, hp0Foe = btlFoe.hp;
+  // Mid-fight reboot guard: commit Raid attempt to NVS as Turn 1 executes.
+  if (btlRaid && !btlRaidTurn1Committed) {
+    btlRaidTurn1Committed = true;
+    socialCommitRaidStart(gSocial.raid.weekendKey);
+  }
   battleAct(*a, *b, ma, lg);
   btlNarrate(*a, *b, lg);
   if (lg.damage && !lg.hurtSelf) btlLungeUntil[a == &btlYou ? 0 : 1] = now + BTL_LUNGE_MS;
@@ -6570,6 +6578,10 @@ static void btlResolve(uint8_t yourMove) {
     if (lg.damage) btlNarrate(btlYou, btlYou, lg);
     battleEndTurn(btlFoe, lg);
     if (lg.damage) btlNarrate(btlFoe, btlFoe, lg);
+  }
+  if (btlRaid && btlRaidTurn1Committed) {
+    uint32_t soFar = btlRaidStartHp > btlFoe.hp ? (uint32_t)(btlRaidStartHp - btlFoe.hp) : 0;
+    socialUpdateRaidCommittedDmg(soFar);
   }
   // Someone went down. The replacement is NOT swapped in here -- that made the
   // change instant and read as a jump cut. Flag it, let the sprite drop out of
@@ -6638,10 +6650,9 @@ static void btlResolve(uint8_t yourMove) {
     }
     if (btlRaid) {
       uint32_t dmg = btlRaidStartHp > btlFoe.hp ? (uint32_t)(btlRaidStartHp - btlFoe.hp) : 0;
-      if (dmg > 0) {
-        socialQueueRaidDamage(dmg);
-        socialTriggerSync(pet, party, rtcEpoch(), true);
-      }
+      socialFinishRaidAttempt(dmg, rtcEpoch());
+      btlRaidTurn1Committed = false;
+      socialTriggerSync(pet, party, rtcEpoch(), true);
       audioMusic(btlWon ? MUS_VICTORY : MUS_NONE);
       if (btlWon) sfxPlay(SFX_VICTORY);
       btlSay("Dealt %u dmg to %s!", (unsigned)dmg, btlFoe.name);
@@ -6971,9 +6982,10 @@ void renderBattle() {
   } else if (btlMenu == 3) {
     gfx->fillRoundRect(BTL_GRID_X, BTL_GRID_Y, 328, BTL_CELL_H, 10, UI_BG_DAY);
     gfx->drawRoundRect(BTL_GRID_X, BTL_GRID_Y, 328, BTL_CELL_H, 10, UI_INK);
-    char q[24];
-    snprintf(q, sizeof(q), "%s?", T(S_BTL_RUN));
-    uiText(UIF_SMALL, CX, BTL_GRID_Y + 28, q, UI_INK, 1);
+    char q[44];
+    if (btlRaid) snprintf(q, sizeof(q), "%s", T(S_RAID_RETREAT_Q));
+    else snprintf(q, sizeof(q), "%s?", T(S_BTL_RUN));
+    uiTextFit(UIF_SMALL, CX, BTL_GRID_Y + 28, q, btlRaid ? UI_BAR_BAD : UI_INK, 1, 312);
     const char *yn[2] = { T(S_YES), T(S_NO) };
     for (int i = 0; i < 2; i++) {
       int x = BTL_CELL_X(i + 2), y = BTL_CELL_Y(i + 2);
@@ -7111,12 +7123,12 @@ static void btlRun() {
   audioMusic(MUS_NONE);
   if (btlRaid) {
     uint32_t dmg = btlRaidStartHp > btlFoe.hp ? (uint32_t)(btlRaidStartHp - btlFoe.hp) : 0;
-    if (dmg > 0) {
-      socialQueueRaidDamage(dmg);
-      socialTriggerSync(pet, party, rtcEpoch(), true);
-    }
+    socialFinishRaidAttempt(dmg, rtcEpoch());
+    btlRaidTurn1Committed = false;
+    socialTriggerSync(pet, party, rtcEpoch(), true);
     btlRaid = false;
     raidLobbyOpen = true;
+    ensureWildMon();
   }
   if (btlWild) { pet.clearWildSpawn(rtcEpoch()); btlWild = false; btlWildCaught = false; }
   if (btlLink) { lanLeave(); btlLink = false; lanOpen = true; }
@@ -11404,6 +11416,7 @@ void startRaidBattle() {
   combatantForRaidBoss(btlFoe, gSocial.raid.bossDex, gSocial.raid.curHp, gSocial.raid.maxHp);
   btlRaidStartHp = btlFoe.hp;
   btlRaid = true;
+  btlRaidTurn1Committed = false;
   btlWild = false;
   btlLink = false;
   btlTrainer = -1;

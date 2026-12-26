@@ -298,16 +298,103 @@ int main() {
   }
 
   // -------------------------------------------------------------------------
-  // 7. Locked Lv 73 Raid Boss Combatant HP Parity
+  // 7. Rebalanced Lv 73 Raid Boss Stats, Speed, Curated Moves & DMG Scalar
   // -------------------------------------------------------------------------
   {
     Combatant boss;
     combatantForRaidBoss(boss, 150, 0, 0);  // Mewtwo (bHp=106 -> std Lv73 HP = 106+99 = 205)
-    ck(boss.level == 73 && boss.maxHp == 205 && boss.moves[0] != 0,
-       "Lv 73 Raid Boss Mewtwo standard HP matches server formula (bHp+99=205) with real moves");
+    ck(boss.level == 73 && boss.maxHp == 205 && boss.isRaidBoss,
+       "Lv 73 Raid Boss Mewtwo standard HP matches server formula (bHp+99=205) and sets isRaidBoss");
+    ck(raidBossMaxHp(150, 3) == 2768,
+       "raidBossMaxHp(Mewtwo, 3) matches server round(4.5 * 205 * 3) = 2768");
+
+    // Verify zero training, IV=16, compressed ATK/SpA toward 100, 0.65x Speed
+    uint16_t lvIv = 73 + (16 * 73) / 100;  // 84
+    uint16_t expSpA = (DEX_TBL[150].bSpA + 100 + 1) / 2 + lvIv;  // (154+101)/2 + 84 = 211
+    uint16_t expSpe = (uint16_t)((float)(DEX_TBL[150].bSpe + lvIv) * RAID_BOSS_SPD_MULT + 0.5f);
+    ck(boss.base[SI_SPA] == expSpA && boss.base[SI_SPE] == expSpe,
+       "Raid Boss applies zero training, offense compression toward 100, and 0.65x Speed");
+
+    // Verify curated moveset across representative bosses: 4 valid moves, no >90 BP nukes,
+    // no recharge/charge/heal/self-buff moves, and slot 3 is a foe-targeting debuff.
+    static const int16_t sampleBosses[] = { 356, 181, 365, 6, 248, 376, 373, 144, 382, 150, 384, 386 };
+    bool kitOk = true;
+    for (int16_t bd : sampleBosses) {
+      Combatant b;
+      combatantForRaidBoss(b, bd, 2000, 2000);
+      for (int m = 0; m < MOVE_SLOTS; m++) {
+        uint8_t mv = b.moves[m];
+        if (!mv || mv >= MOVE_COUNT) { kitOk = false; break; }
+        const MoveEntry &me = MOVE_TBL[mv];
+        if (me.effect == EF_RECHARGE || me.effect == EF_CHARGE ||
+            me.effect == EF_FIXED || me.effect == EF_FIXED_LVL || me.effect == EF_HEAL) kitOk = false;
+        if (m < 3 && (me.cat == MC_STATUS || me.power > 90 || me.power < 40)) kitOk = false;
+        if (m == 3 && !(me.cat == MC_STATUS && me.effect == EF_STAGE && me.target == TG_FOE)) kitOk = false;
+      }
+    }
+    ck(kitOk, "All 12 representative Raid Bosses get 3 attacks (<=90 BP, no nukes) + 1 debuff move");
+
+    // Verify RAID_BOSS_DMG_MULT scales outgoing Raid Boss damage vs normal combatant
+    Combatant normalMewtwo = boss;
+    normalMewtwo.isRaidBoss = false;
+    Pet defender; defender.begin(); defender.dbgHatchAs(143, false);
+    defender.ageMinutes = 72UL * MINUTES_PER_LEVEL;
+    Combatant defC; combatantFromPet(defC, defender);
+    uint16_t dNorm = battleDamage(normalMewtwo, defC, boss.moves[0], false, 236);
+    uint16_t dRaid = battleDamage(boss, defC, boss.moves[0], false, 236);
+    uint16_t expRaid = (uint16_t)((float)dNorm * RAID_BOSS_DMG_MULT + 0.5f);
+    ck(dRaid == expRaid && dRaid < dNorm,
+       "RAID_BOSS_DMG_MULT cleanly scales outgoing Raid Boss damage");
+
     combatantForRaidBoss(boss, 150, 1800, 2768);
     ck(boss.maxHp == 2768 && boss.hp == 1800,
        "Raid Boss honors shared group maxHp and remaining curHp");
+  }
+
+  // -------------------------------------------------------------------------
+  // 8. Raid Retreat Attempt Consumption (0-Damage) & NVS Mid-Fight Reboot Guard
+  // -------------------------------------------------------------------------
+  {
+    nvs().clear();
+    socialLoad();
+    gSocial.raid = SocialRaid();
+    gSocial.raid.active = true;
+    gSocial.raid.live = true;
+    strcpy(gSocial.raid.weekendKey, "2026-02-06");
+    gSocial.raid.bossDex = 150;
+    gSocial.raid.maxHp = 2768;
+    gSocial.raid.curHp = 2768;
+    gSocial.raid.canFight = true;
+
+    // 0-damage retreat must still consume Attempt 1, start 24h cooldown, and queue raid_dmg=0
+    uint32_t tNow = 1770030000UL;
+    ck(socialFinishRaidAttempt(0, tNow), "0-damage retreat queues SOC_EV_RAID_DMG");
+    ck(gSocial.raid.attemptsUsed == 1 && !gSocial.raid.canFight &&
+       gSocial.raid.cooldownLeft(tNow) == 86400UL && !gSocial.raid.fightReady(tNow) &&
+       gSocial.queueCount == 1 && gSocial.queue[0].type == SOC_EV_RAID_DMG &&
+       gSocial.queue[0].argA == 0 && !gSocial.raid.canClaim,
+       "0-damage retreat consumes Attempt 1, starts 24h cooldown, and does not grant canClaim");
+
+    // Mid-fight NVS reboot guard: commit on Turn 1, deal 250 dmg, simulate power-loss reload
+    socialCommitRaidStart("2026-02-06");
+    socialUpdateRaidCommittedDmg(250);
+    // Wipe in-memory state and reload from NVS
+    gSocial = SocialState();
+    socialLoad();
+    ck(gSocial.raidCommitted && gSocial.raidCommitDmg == 250 &&
+       strcmp(gSocial.raidCommitWk, "2026-02-06") == 0,
+       "NVS preserves committed raid attempt and accumulated damage across reboot");
+    uint8_t qBefore = gSocial.queueCount;
+    ck(socialRecoverCommittedRaid(tNow + 60) && !gSocial.raidCommitted &&
+       gSocial.queueCount == qBefore + 1 &&
+       gSocial.queue[gSocial.queueCount - 1].type == SOC_EV_RAID_DMG &&
+       gSocial.queue[gSocial.queueCount - 1].argA == 250,
+       "Boot recovery finalizes interrupted raid attempt with saved damage and clears NVS flag");
+    // Reload again to confirm NVS flag was cleared
+    gSocial = SocialState();
+    socialLoad();
+    ck(!gSocial.raidCommitted && !socialRecoverCommittedRaid(tNow + 120),
+       "Committed NVS guard stays cleared after recovery (no duplicate attempts)");
   }
 
   printf("%s\n", bad ? "FAILURES" : "community_test passed");

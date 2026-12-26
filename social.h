@@ -260,6 +260,10 @@ struct SocialState {
 
   SocialRaid raid;
   char alertedWeekendKey[16] = "";
+  // Mid-fight reboot guard (persisted in NVS on Turn 1; cleared on clean exit).
+  bool raidCommitted = false;
+  char raidCommitWk[16] = "";
+  uint32_t raidCommitDmg = 0;
 
   SocialOutEvent queue[SOCIAL_QUEUE_MAX];
   uint8_t queueCount = 0;
@@ -317,8 +321,12 @@ bool socialQueueCare(const char *toDevice, uint8_t kind, uint8_t ballType, uint3
 bool socialCareSentToday(const char *toDevice, uint32_t nowEpoch);
 bool socialQueuePostcard(uint8_t kind, int16_t dex, bool shiny, const char *extra = "");
 bool socialQueueCheer(const char *postcardId);
-bool socialQueueRaidDamage(uint32_t damage);
+bool socialQueueRaidDamage(uint32_t damage, uint32_t nowEpoch = 0);
 bool socialQueueRaidClaim(const char *weekendKey);
+void socialCommitRaidStart(const char *weekendKey);
+void socialUpdateRaidCommittedDmg(uint32_t dmg);
+bool socialFinishRaidAttempt(uint32_t finalDmg, uint32_t nowEpoch = 0);
+bool socialRecoverCommittedRaid(uint32_t nowEpoch = 0);
 bool socialQueueTradeOffer(const char *toDevice, uint8_t boxIdx, const char *trainerName, char outTradeId[25] = nullptr);
 bool socialQueueTradeAccept(const char *tradeId, uint8_t returnBoxIdx, const char *trainerName, Party &pty, Pet &p);
 bool socialQueueTradeDecline(const char *tradeId);

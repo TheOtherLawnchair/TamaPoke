@@ -258,3 +258,38 @@ def test_two_way_trade_lifecycle_and_7day_expiry(client):
     ])
     rA_exp = _sync(client, "G3", "pw", "devA", "SEAN", ts + 100 + 7 * 86400 + 5).json()
     assert len(rA_exp["trades"]) == 1 and rA_exp["trades"][0]["status"] == "expired"
+
+
+def test_raid_zero_damage_retreat_consumes_attempt_and_cooldown(client):
+    sat = _sat_noon_ts()
+    _sync(client, "FAMR", "pw", "devA", "SEAN", sat)
+    _sync(client, "FAMR", "pw", "devB", "MIKE", sat)
+
+    # Sean retreats with 0 damage -> MUST consume Attempt 1 and trigger 24h cooldown
+    rA = _sync(client, "FAMR", "pw", "devA", "SEAN", sat + 10,
+               events=[{"eventId": "retreat-0", "type": "raid_dmg", "damage": 0}]).json()["raid"]
+    assert rA["attemptsUsed"] == 1
+    assert rA["myDamage"] == 0
+    assert rA["canFight"] is False
+    assert rA["cooldownSec"] > 80000
+
+    # Retrying duplicate eventId is idempotent (still 1 attempt, not 2)
+    rA_dup = _sync(client, "FAMR", "pw", "devA", "SEAN", sat + 20,
+                   events=[{"eventId": "retreat-0", "type": "raid_dmg", "damage": 0}]).json()["raid"]
+    assert rA_dup["attemptsUsed"] == 1
+
+    # Another raid_dmg during 24h cooldown is rejected
+    rA_early = _sync(client, "FAMR", "pw", "devA", "SEAN", sat + 300,
+                     events=[{"eventId": "sneak-2", "type": "raid_dmg", "damage": 500}]).json()["raid"]
+    assert rA_early["attemptsUsed"] == 1
+    assert rA_early["myDamage"] == 0
+
+    # Mike finishes the boss -> Sean (who only retreated with 0 dmg) cannot claim victory reward
+    rB_ko = _sync(client, "FAMR", "pw", "devB", "MIKE", sat + 600,
+                  events=[{"eventId": "mike-ko", "type": "raid_dmg", "damage": 99999}]).json()["raid"]
+    assert rB_ko["defeated"] is True and rB_ko["canClaim"] is True
+
+    rA_post = _sync(client, "FAMR", "pw", "devA", "SEAN", sat + 610).json()["raid"]
+    assert rA_post["defeated"] is True
+    assert rA_post["myDamage"] == 0
+    assert rA_post["canClaim"] is False

@@ -9,6 +9,34 @@
 //
 // Integer maths only, like types.h: no floats anywhere on the MCU.
 
+// --- Tunable Weekend Raid Boss Balance Constants ---
+// Single source of truth shared by battle.cpp, firmware UI, and tools/raid_sim.cpp.
+// Keep RAID_HP_MULT and RAID_BOSS_HP_IV in sync with server/app/raid_pool.py.
+#ifndef RAID_BOSS_LEVEL
+#define RAID_BOSS_LEVEL      73
+#endif
+#ifndef RAID_BOSS_IV
+#define RAID_BOSS_IV         16
+#endif
+#ifndef RAID_BOSS_HP_IV
+#define RAID_BOSS_HP_IV      22       // standardLv73Hp = bHp + 73 + (22*73)/100 + 10 = bHp + 99
+#endif
+#ifndef RAID_BOSS_TR
+#define RAID_BOSS_TR          0       // zero ATK/DEF/SPD training; shared HP is its bulk
+#endif
+#ifndef RAID_BOSS_SPD_MULT
+#define RAID_BOSS_SPD_MULT   0.65f    // heavy speed penalty so fast/trained players act first
+#endif
+#ifndef RAID_BOSS_DMG_MULT
+#define RAID_BOSS_DMG_MULT   0.60f    // outgoing boss damage scalar (tuned via tools/raid_sim)
+#endif
+#ifndef RAID_HP_MULT
+#define RAID_HP_MULT         4.50f    // shared HP = round(RAID_HP_MULT * stdLv73Hp * members)
+#endif
+#ifndef RAID_OFF_BASELINE
+#define RAID_OFF_BASELINE    100      // offense compression anchor: round(0.5*base + 0.5*100)
+#endif
+
 enum : uint8_t { SI_ATK = 0, SI_DEF, SI_SPA, SI_SPD, SI_SPE, SI_COUNT };
 
 // A creature as it exists inside a battle. Built from the live pet or from a
@@ -27,6 +55,7 @@ struct Combatant {
   bool recharge = false;     // EF_RECHARGE spent this creature's next turn
   uint8_t charging = 0;      // EF_CHARGE move already wound up
   bool shiny = false;        // which sprite variant to stream
+  bool isRaidBoss = false;   // applies RAID_BOSS_DMG_MULT to outgoing attacks only
   char name[12] = "";
 
   bool fainted() const { return hp == 0; }
@@ -34,6 +63,8 @@ struct Combatant {
 
 void combatantFromPet(Combatant &c, const Pet &p);
 void combatantFromParty(Combatant &c, const PartyMon &m);
+uint16_t raidStandardLv73Hp(int16_t bossDex);
+uint16_t raidBossMaxHp(int16_t bossDex, uint8_t activeMembers);
 void combatantForRaidBoss(Combatant &c, int16_t bossDex, uint16_t curHp, uint16_t maxHp);
 
 // What one action did, so the UI can narrate it without recomputing anything.

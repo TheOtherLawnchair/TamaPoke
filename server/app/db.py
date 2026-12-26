@@ -596,9 +596,9 @@ class RelayDB:
             return None
         wk_key = raid_row["weekend_key"]
         dmg = max(0, int(ev.get("damage", 0)))
-        if dmg <= 0:
-            return raid_row
-        # Enforce 2 attempts per weekend + 24h cooldown after attempt 1
+        # Enforce 2 attempts per weekend + 24h cooldown after attempt 1.
+        # Note: 0-damage retreats/interrupts STILL consume the attempt and trigger
+        # the 24h cooldown so fleeing or rebooting cannot reset an attempt.
         rd = conn.execute(
             "SELECT * FROM raid_damage WHERE weekend_key = ? AND group_code = ? AND device_id = ?",
             (wk_key, group_code, device_id),

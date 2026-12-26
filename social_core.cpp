@@ -167,6 +167,9 @@ static void saveMetaNvs() {
   p.putBytes("soc_ch", gSocial.careSentHash, sizeof(gSocial.careSentHash));
   p.putString("soc_rwk", gSocial.alertedWeekendKey);
   p.putUInt("soc_pcts", gSocial.lastSeenPostcardTs);
+  p.putBool("soc_rcm", gSocial.raidCommitted);
+  p.putString("soc_rwc", gSocial.raidCommitWk);
+  p.putUInt("soc_rdg", gSocial.raidCommitDmg);
   p.end();
 }
 
@@ -221,6 +224,10 @@ void socialLoad() {
 
     p.getString("soc_rwk", gSocial.alertedWeekendKey, sizeof(gSocial.alertedWeekendKey));
     gSocial.lastSeenPostcardTs = p.getUInt("soc_pcts", 0);
+    gSocial.raidCommitted = p.getBool("soc_rcm", false);
+    gSocial.raidCommitWk[0] = 0;
+    p.getString("soc_rwc", gSocial.raidCommitWk, sizeof(gSocial.raidCommitWk));
+    gSocial.raidCommitDmg = p.getUInt("soc_rdg", 0);
     p.end();
   }
   socialEnsureDeviceId();
@@ -330,8 +337,9 @@ bool socialQueueCheer(const char *postcardId) {
   return pushEvent(ev);
 }
 
-bool socialQueueRaidDamage(uint32_t damage) {
-  if (damage == 0) return false;
+bool socialQueueRaidDamage(uint32_t damage, uint32_t nowEpoch) {
+  // Always enqueue even when damage == 0 (retreats/interrupts consume the attempt
+  // and start the 24-hour cooldown on both client and server).
   SocialOutEvent ev;
   makeId(ev.eventId, sizeof(ev.eventId), "rd");
   ev.type = SOC_EV_RAID_DMG;
@@ -341,13 +349,48 @@ bool socialQueueRaidDamage(uint32_t damage) {
   gSocial.raid.myDamage += damage;
   gSocial.raid.curHp = damage >= gSocial.raid.curHp ? 0 : (uint16_t)(gSocial.raid.curHp - damage);
   gSocial.raid.attemptsUsed++;
-  if (gSocial.raid.attemptsUsed == 1) gSocial.raid.cooldownSec = 86400UL;
+  gSocial.raid.canFight = false;
+  if (gSocial.raid.attemptsUsed == 1) {
+    gSocial.raid.cooldownSec = 86400UL;
+    if (nowEpoch) gSocial.raid.syncedAtEpoch = nowEpoch;
+  }
   if (gSocial.raid.curHp == 0) {
     gSocial.raid.defeated = true;
-    gSocial.raid.canClaim = true;
-    gSocial.raid.canFight = false;
+    gSocial.raid.canClaim = (gSocial.raid.myDamage > 0);
   }
   return true;
+}
+
+void socialCommitRaidStart(const char *weekendKey) {
+  gSocial.raidCommitted = true;
+  strncpy(gSocial.raidCommitWk, weekendKey ? weekendKey : "", sizeof(gSocial.raidCommitWk) - 1);
+  gSocial.raidCommitWk[sizeof(gSocial.raidCommitWk) - 1] = 0;
+  gSocial.raidCommitDmg = 0;
+  saveMetaNvs();
+}
+
+void socialUpdateRaidCommittedDmg(uint32_t dmg) {
+  if (!gSocial.raidCommitted || dmg == gSocial.raidCommitDmg) return;
+  gSocial.raidCommitDmg = dmg;
+  Preferences p;
+  if (p.begin("tamapoke", false)) {
+    p.putUInt("soc_rdg", gSocial.raidCommitDmg);
+    p.end();
+  }
+}
+
+bool socialFinishRaidAttempt(uint32_t finalDmg, uint32_t nowEpoch) {
+  gSocial.raidCommitted = false;
+  gSocial.raidCommitWk[0] = 0;
+  gSocial.raidCommitDmg = 0;
+  saveMetaNvs();
+  return socialQueueRaidDamage(finalDmg, nowEpoch);
+}
+
+bool socialRecoverCommittedRaid(uint32_t nowEpoch) {
+  if (!gSocial.raidCommitted) return false;
+  uint32_t dmg = gSocial.raidCommitDmg;
+  return socialFinishRaidAttempt(dmg, nowEpoch);
 }
 
 bool socialQueueRaidClaim(const char *weekendKey) {
