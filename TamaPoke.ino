@@ -1764,18 +1764,6 @@ void onSwipeV(int dir) {
   if (menuOpen) { menuOpen = false; return; }   // any swipe closes the menu
   if (exploreOpen) { exploreOpen = false; return; }
   if (evoPickOpen) { evoPickOpen = false; return; }
-  if (raidPickOpen) { raidPickOpen = false; return; }
-  if (raidLobbyOpen) { raidLobbyOpen = false; return; }
-  if (postcardsOpen) { postcardsOpen = false; return; }
-  if (tradesOpen) {
-    if (tradeDetailIdx >= 0) { tradeDetailIdx = -1; return; }
-    if (tradePickTarget) { tradePickTarget = false; return; }
-    tradesOpen = false; return;
-  }
-  if (friendsOpen) {
-    if (friendsCareIdx >= 0) { friendsCareIdx = -1; friendsCareBallMode = false; return; }
-    friendsOpen = false; return;
-  }
   if (wildBoxFull) return;
   if (battleOpen) return;   // no swiping out of a fight
   if (pickOpen) { pickOpen = false; return; }
@@ -1794,6 +1782,10 @@ void onSwipeV(int dir) {
   if (boxOpen) {
     if (boxBulkConfirm) return;
     if (boxBulkMode) { boxBulkClear(); sfxPlay(SFX_TAP); return; }
+    if (boxTradeOfferMode || boxTradeAcceptId[0]) {
+      boxTradeOfferMode = false; boxTradeAcceptId[0] = 0;
+      boxOpen = false; partyOpen = false; tradesOpen = true; return;
+    }
     boxOpen = false; boxSel = 0; return;
   }   // vertical backs out
   if (partyOpen) {
@@ -1801,6 +1793,18 @@ void onSwipeV(int dir) {
     if (partyPick) { partyPick = false; pet.endedKind = CER_NONE; }
     partyOpen = false;
     return;
+  }
+  if (raidPickOpen) { raidPickOpen = false; return; }
+  if (raidLobbyOpen) { raidLobbyOpen = false; ensureWildMon(); return; }
+  if (postcardsOpen) { postcardsOpen = false; return; }
+  if (tradesOpen) {
+    if (tradeDetailIdx >= 0) { tradeDetailIdx = -1; return; }
+    if (tradePickTarget) { tradePickTarget = false; return; }
+    tradesOpen = false; return;
+  }
+  if (friendsOpen) {
+    if (friendsCareIdx >= 0) { friendsCareIdx = -1; friendsCareBallMode = false; return; }
+    friendsOpen = false; return;
   }
   // Either minigame exits on a swipe. A swipe cannot be confused with a ball
   // hit -- the gesture resolver separates them -- which the header tap no
@@ -2138,11 +2142,6 @@ void onSwipe(int dir) {
   if (menuOpen) { menuOpen = false; return; }   // any swipe closes the menu
   if (exploreOpen) { exploreOpen = false; return; }
   if (evoPickOpen) { evoPickSwipe(dir); return; }
-  if (raidPickOpen) { raidPickSwipe(dir); return; }
-  if (raidLobbyOpen) { raidLobbyOpen = false; return; }
-  if (postcardsOpen) { postcardsSwipe(dir); return; }
-  if (tradesOpen) { tradesSwipe(dir); return; }
-  if (friendsOpen) { friendsSwipe(dir); return; }
   if (wildBoxFull) return;
   if (battleOpen) return;   // no swiping out of a fight
   if (pickOpen) {   // horizontal pages the candidates, as everywhere else
@@ -2187,7 +2186,14 @@ void onSwipe(int dir) {
       sfxPlay(SFX_TAP);
       return;
     }
-    if (p < 0 || p >= pages) { boxOpen = false; boxSel = 0; boxBulkClear(); }
+    if (p < 0 || p >= pages) {
+      if (boxTradeOfferMode || boxTradeAcceptId[0]) {
+        boxTradeOfferMode = false; boxTradeAcceptId[0] = 0;
+        boxOpen = false; partyOpen = false; tradesOpen = true;
+      } else {
+        boxOpen = false; boxSel = 0; boxBulkClear();
+      }
+    }
     else boxPage = (uint8_t)p;
     return;
   }
@@ -2197,6 +2203,11 @@ void onSwipe(int dir) {
     partyOpen = false;
     return;
   }
+  if (raidPickOpen) { raidPickSwipe(dir); return; }
+  if (raidLobbyOpen) { raidLobbyOpen = false; ensureWildMon(); return; }
+  if (postcardsOpen) { postcardsSwipe(dir); return; }
+  if (tradesOpen) { tradesSwipe(dir); return; }
+  if (friendsOpen) { friendsSwipe(dir); return; }
   if (gameOpen) { leaveGame(); return; }   // swipe out, keeping what you earned
   if (spdOpen) { leaveSpeed(); return; }
   if (kbOpen) return;
@@ -2292,26 +2303,6 @@ void onTap(int16_t x, int16_t y) {
   }
   if (evoPickOpen) {
     evoPickTap(x, y);
-    return;
-  }
-  if (raidPickOpen) {
-    raidPickTap(x, y);
-    return;
-  }
-  if (raidLobbyOpen) {
-    raidLobbyTap(x, y);
-    return;
-  }
-  if (postcardsOpen) {
-    postcardsTap(x, y);
-    return;
-  }
-  if (tradesOpen) {
-    tradesTap(x, y);
-    return;
-  }
-  if (friendsOpen) {
-    friendsTap(x, y);
     return;
   }
   if (wifiPortalOpen) {
@@ -2476,6 +2467,26 @@ void onTap(int16_t x, int16_t y) {
   }
   if (partyOpen) {
     partyTap(x, y);
+    return;
+  }
+  if (raidPickOpen) {
+    raidPickTap(x, y);
+    return;
+  }
+  if (raidLobbyOpen) {
+    raidLobbyTap(x, y);
+    return;
+  }
+  if (postcardsOpen) {
+    postcardsTap(x, y);
+    return;
+  }
+  if (tradesOpen) {
+    tradesTap(x, y);
+    return;
+  }
+  if (friendsOpen) {
+    friendsTap(x, y);
     return;
   }
   if (galleryOpen) {
@@ -4431,26 +4442,6 @@ void render() {
     renderEvoPick();
     return;
   }
-  if (raidPickOpen) {
-    renderRaidPick();
-    return;
-  }
-  if (raidLobbyOpen) {
-    renderRaidLobby();
-    return;
-  }
-  if (postcardsOpen) {
-    renderPostcards();
-    return;
-  }
-  if (tradesOpen) {
-    renderTrades();
-    return;
-  }
-  if (friendsOpen) {
-    renderFriends();
-    return;
-  }
   if (kbOpen) {
     renderKeyboard();
     return;
@@ -4479,6 +4470,26 @@ void render() {
   if (gymOpen) {
     if (gymPick) renderRegionPick(RPICK_FOR_GYMS);
     else renderGyms();
+    return;
+  }
+  if (raidPickOpen) {
+    renderRaidPick();
+    return;
+  }
+  if (raidLobbyOpen) {
+    renderRaidLobby();
+    return;
+  }
+  if (postcardsOpen) {
+    renderPostcards();
+    return;
+  }
+  if (tradesOpen) {
+    renderTrades();
+    return;
+  }
+  if (friendsOpen) {
+    renderFriends();
     return;
   }
   if (playerOpen) {
@@ -10089,7 +10100,9 @@ void drawBallToastOverlay(uint32_t now) {
   if (!canShow || !pet.hasActiveBallToast(now)) return;
   uint32_t age = now - pet.ballToastStart;
   int rise = age < 240 ? (int)((240 - age) * 14 / 240) : 0;
-  drawBallRewardPill(CX, 126 + rise, pet.activeBallToast, true);
+  bool pdBanner = gSocial.playdate.active && gSocial.playdate.bannerUntilMs &&
+                  now < gSocial.playdate.bannerUntilMs;
+  drawBallRewardPill(CX, (pdBanner ? 162 : 126) + rise, pet.activeBallToast, true);
 }
 
 void unloadBiomeResidents() {
@@ -10681,32 +10694,58 @@ void drawTypePill(int x, int y, uint8_t type) {
   uiText(UIF_TINY, x + w / 2, y + 13, tn, UI_WHITE, 1);
 }
 
-// Single consistent Raid icon right next to centered Level line (3 states):
+// Single consistent Pokemon GO-style horned monster-head Raid sprite icon
+// right next to the centered Level line (3 states):
 // Crimson (ready), Muted Gray (24h cooldown / spent), Gold (victory unclaimed).
 void drawRaidHomeIcon(int textW) {
   uint8_t st = gSocial.raid.iconState(rtcEpoch());
   if (st == RAID_ICON_HIDDEN) return;
-  int rx = CX + textW / 2 + 16;
-  int ry = 92;
+  int rx = CX + textW / 2 + 18;
+  int ry = 91;
   if (rx > 372) rx = 372;
   uint16_t fill = (st == RAID_ICON_GOLD)    ? 0xFEA0
-                : (st == RAID_ICON_CRIMSON) ? C565(0xd8, 0x28, 0x38)
-                                            : C565(0x88, 0x8c, 0x94);
-  uint16_t rim = (st == RAID_ICON_GOLD) ? UI_BAR_WARN : UI_INK;
-  gfx->fillCircle(rx, ry, 10, fill);
-  gfx->drawCircle(rx, ry, 10, rim);
-  // Crisp crossed-swords / raid mark inside badge
-  uint16_t fg = (st == RAID_ICON_GOLD) ? UI_INK : UI_WHITE;
-  gfx->drawLine(rx - 4, ry - 4, rx + 4, ry + 4, fg);
-  gfx->drawLine(rx + 4, ry - 4, rx - 4, ry + 4, fg);
-  gfx->fillCircle(rx, ry, 2, fg);
+                : (st == RAID_ICON_CRIMSON) ? C565(0xdc, 0x24, 0x36)
+                                            : C565(0x88, 0x8e, 0x96);
+  uint16_t outline = (st == RAID_ICON_GOLD) ? C565(0x7a, 0x4e, 0x08) : UI_INK;
+  uint16_t eye = (st == RAID_ICON_GOLD) ? UI_INK : UI_WHITE;
+
+  // 11x11 retro sprite-art Raid Boss emblem (horned head, fierce eyes, fangs)
+  static const char *const SPR_RAID[11] = {
+    ".11.....11.",
+    ".121...121.",
+    ".122111221.",
+    "12222222221",
+    "12332223321",
+    "12232223221",
+    "12222222221",
+    ".122121221.",
+    ".123232321.",
+    "..1222221..",
+    "...11111...",
+  };
+  const int sc = 2;
+  const int x0 = rx - (11 * sc) / 2;
+  const int y0 = ry - (11 * sc) / 2;
+  for (int r = 0; r < 11; r++) {
+    for (int c = 0; c < 11; c++) {
+      char ch = SPR_RAID[r][c];
+      if (ch == '.') continue;
+      uint16_t col = (ch == '1') ? outline : (ch == '2') ? fill : eye;
+      gfx->fillRect(x0 + c * sc, y0 + r * sc, sc, sc, col);
+    }
+  }
   if (st == RAID_ICON_GOLD) {
-    gfx->drawCircle(rx, ry, 12, 0xFFE0);
+    // Twinkling pixel sparkles around Gold unclaimed raid crest
+    bool blink = ((millis() / 320) & 1) != 0;
+    uint16_t sp = blink ? UI_WHITE : 0xFFE0;
+    gfx->fillRect(rx - 14, ry - 11, 2, 2, sp);
+    gfx->fillRect(rx + 12, ry - 11, 2, 2, sp);
+    gfx->fillRect(rx + 12, ry + 8, 2, 2, sp);
   }
 }
 
 bool raidHomeIconHit(int16_t x, int16_t y, int textW) {
-  int rx = CX + textW / 2 + 16;
+  int rx = CX + textW / 2 + 18;
   if (rx > 372) rx = 372;
   return (x >= rx - 22 && x <= rx + 22 && y >= 72 && y <= 112);
 }
@@ -10754,9 +10793,9 @@ void drawPlaydateVisitor(uint32_t now) {
   if (gSocial.playdate.bannerUntilMs && now < gSocial.playdate.bannerUntilMs) {
     char bn[48];
     snprintf(bn, sizeof(bn), T(S_PLAYDATE_FMT), gSocial.playdate.trainerName, gSocial.playdate.nick);
-    gfx->fillRoundRect(68, 118, 330, 32, 12, UI_WHITE);
-    gfx->drawRoundRect(68, 118, 330, 32, 12, C565(0xd4, 0x52, 0x7e));
-    uiTextFit(UIF_TINY, CX, 139, bn, UI_INK, 1, 314);
+    gfx->fillRoundRect(68, 108, 330, 30, 12, UI_WHITE);
+    gfx->drawRoundRect(68, 108, 330, 30, 12, C565(0xd4, 0x52, 0x7e));
+    uiTextFit(UIF_TINY, CX, 128, bn, UI_INK, 1, 314);
   }
 }
 
@@ -10768,7 +10807,10 @@ void drawSocialToastOverlay(uint32_t now) {
   if (!gSocial.activeToast.text[0] || now >= gSocial.toastUntilMs) return;
   uint16_t rim = (gSocial.activeToast.kind == 1) ? C565(0xd8, 0x28, 0x38)
                : (gSocial.activeToast.kind == 2) ? UI_BAR_OK : 0x4C98;
-  int ty = pet.hasActiveBallToast(now) ? 162 : 122;
+  bool pdBanner = gSocial.playdate.active && gSocial.playdate.bannerUntilMs &&
+                  now < gSocial.playdate.bannerUntilMs;
+  bool ballUp = pet.hasActiveBallToast(now);
+  int ty = (pdBanner && ballUp) ? 186 : (pdBanner || ballUp) ? 150 : 114;
   gfx->fillRoundRect(64, ty, 338, 34, 12, UI_WHITE);
   gfx->drawRoundRect(64, ty, 338, 34, 12, rim);
   gfx->drawRoundRect(65, ty + 1, 336, 32, 11, rim);
@@ -10816,17 +10858,21 @@ void drawLinkCableAnim(uint32_t now) {
 // SCR_FRIENDS: Group Hub + Care Package Modal
 // ---------------------------------------------------------------------------
 
-#define FR_ACT_Y 96
-#define FR_ACT_H 38
-#define FR_ROW_Y(i) (148 + (i) * 56)
-#define FR_ROW_H 50
+#define FR_ACT_Y 88
+#define FR_ACT_H 36
+#define FR_ROW_Y(i) (134 + (i) * 50)
+#define FR_ROW_H 46
+#define FR_SYNC_X 123
+#define FR_SYNC_Y 342
+#define FR_SYNC_W 220
+#define FR_SYNC_H 38
 
 void renderFriends() {
   gfx->fillScreen(UI_BG_DAY);
-  uiTextFit(UIF_BIG, CX, 56, T(S_FRIENDS), UI_INK, 1, 260);
+  uiTextFit(UIF_BIG, CX, 54, T(S_FRIENDS), UI_INK, 1, 260);
 
   if (!gSocialCfg.configured()) {
-    uiTextFit(UIF_SMALL, CX, 80, T(S_SYNC_OFF), UI_TRACK_TEXT, 1, 320);
+    uiTextFit(UIF_SMALL, CX, 76, T(S_SYNC_OFF), UI_TRACK_TEXT, 1, 320);
   } else {
     char sub[40];
     if (socialSyncBusy()) snprintf(sub, sizeof(sub), "%s", T(S_SYNCING));
@@ -10834,10 +10880,10 @@ void renderFriends() {
     else if (gSocial.syncState == SOC_SYNC_ERR_WIFI || gSocial.syncState == SOC_SYNC_ERR_NET)
       snprintf(sub, sizeof(sub), "Group %s (offline)", gSocialCfg.groupCode);
     else snprintf(sub, sizeof(sub), "Group: %s", gSocialCfg.groupCode);
-    uiTextFit(UIF_TINY, CX, 80, sub, socialSyncBusy() ? 0x4C98 : UI_TRACK_TEXT, 1, 320);
+    uiTextFit(UIF_TINY, CX, 76, sub, socialSyncBusy() ? 0x4C98 : UI_TRACK_TEXT, 1, 320);
   }
 
-  // 4 compact top action pills: SYNC | RAID | TRADES | CARDS
+  // 4 top navigation tabs: GROUP (active) | RAID | TRADE | CARDS
   const int ax[4] = { 58, 146, 234, 322 };
   const int aw = 82;
   uint8_t inTr = socialIncomingTradeCount();
@@ -10846,7 +10892,7 @@ void renderFriends() {
   for (int i = 0; i < 4; i++) {
     uint16_t bg = UI_WHITE;
     uint16_t fg = UI_INK;
-    if (i == 0 && socialSyncBusy()) { bg = 0x4C98; fg = UI_WHITE; }
+    if (i == 0) { bg = UI_INK; fg = UI_WHITE; }  // active tab: Group friend list
     else if (i == 1 && rSt == RAID_ICON_GOLD) { bg = 0xFEA0; fg = UI_INK; }
     else if (i == 1 && rSt == RAID_ICON_CRIMSON) { bg = C565(0xd8, 0x28, 0x38); fg = UI_WHITE; }
     else if (i == 2 && inTr > 0) { bg = UI_BAR_OK; fg = UI_BG_DAY; }
@@ -10854,19 +10900,19 @@ void renderFriends() {
     gfx->fillRoundRect(ax[i], FR_ACT_Y, aw, FR_ACT_H, 10, bg);
     gfx->drawRoundRect(ax[i], FR_ACT_Y, aw, FR_ACT_H, 10, UI_INK);
     char lb[16];
-    if (i == 0) snprintf(lb, sizeof(lb), "%s", socialSyncBusy() ? "..." : "SYNC");
+    if (i == 0) snprintf(lb, sizeof(lb), "%s", T(S_GROUP_TAB));
     else if (i == 1) snprintf(lb, sizeof(lb), "RAID");
     else if (i == 2) {
       if (inTr) snprintf(lb, sizeof(lb), "TRD(%u)", (unsigned)inTr);
-      else snprintf(lb, sizeof(lb), "TRADES");
+      else snprintf(lb, sizeof(lb), "TRADE");
     } else {
       if (unPc) snprintf(lb, sizeof(lb), "CRD(%u)", (unsigned)unPc);
       else snprintf(lb, sizeof(lb), "CARDS");
     }
-    uiTextFit(UIF_TINY, ax[i] + aw / 2, FR_ACT_Y + 24, lb, fg, 1, aw - 8);
+    uiTextFit(UIF_TINY, ax[i] + aw / 2, FR_ACT_Y + 23, lb, fg, 1, aw - 8);
   }
 
-  // Group member rows (up to 4 other brothers shown cleanly)
+  // Group member rows (up to 4 brothers shown cleanly above Sync button)
   int shown = 0;
   for (uint8_t i = 0; i < gSocial.memberCount && shown < 4; i++) {
     const SocialMember &m = gSocial.members[i];
@@ -10877,27 +10923,35 @@ void renderFriends() {
     gfx->drawRoundRect(68, ry, 330, FR_ROW_H, 12, UI_INK);
     if (!m.isEgg && m.speciesId >= 1 && m.speciesId <= DEX_COUNT) {
       const uint8_t *th = thumbs.get(m.speciesId);
-      if (th) drawThumb(th, 54, ry - 15, 2, false);
+      if (th) drawThumb(th, 54, ry - 17, 2, false);
     }
-    uiTextFit(UIF_SMALL, 122, ry + 22, m.name, UI_INK, 0, 150);
+    uiTextFit(UIF_SMALL, 122, ry + 20, m.name, UI_INK, 0, 150);
     char info[36];
     if (m.isEgg || m.speciesId < 1 || m.speciesId > DEX_COUNT)
       snprintf(info, sizeof(info), "EGG  Dex %u", (unsigned)m.dexCount);
     else
       snprintf(info, sizeof(info), "%s Lv.%u", m.nick[0] ? m.nick : DEX_TBL[m.speciesId].name, (unsigned)m.level);
-    uiTextFit(UIF_TINY, 122, ry + 41, info, UI_TRACK_TEXT, 0, 175);
+    uiTextFit(UIF_TINY, 122, ry + 38, info, UI_TRACK_TEXT, 0, 175);
     // Right pill: GIFT or SENT
-    gfx->fillRoundRect(318, ry + 11, 70, 28, 8, sent ? UI_TRACK_TEXT : UI_BAR_OK);
-    gfx->drawRoundRect(318, ry + 11, 70, 28, 8, UI_INK);
-    uiTextFit(UIF_TINY, 353, ry + 29, sent ? "SENT" : "GIFT", sent ? 0x8410 : UI_BG_DAY, 1, 62);
+    gfx->fillRoundRect(318, ry + 9, 70, 28, 8, sent ? UI_TRACK_TEXT : UI_BAR_OK);
+    gfx->drawRoundRect(318, ry + 9, 70, 28, 8, UI_INK);
+    uiTextFit(UIF_TINY, 353, ry + 27, sent ? "SENT" : "GIFT", sent ? 0x8410 : UI_BG_DAY, 1, 62);
     shown++;
   }
   if (shown == 0) {
-    uiTextFit(UIF_SMALL, CX, 236, gSocialCfg.configured() ? "Tap SYNC to fetch group" : T(S_SYNC_OFF),
+    uiTextFit(UIF_SMALL, CX, 232, gSocialCfg.configured() ? "Tap SYNC NOW to fetch group" : T(S_SYNC_OFF),
               UI_TRACK_TEXT, 1, 310);
   }
 
-  uiText(UIF_SMALL, CX, 412, T(S_BACK), UI_TRACK_TEXT, 1);
+  // Sync button at the bottom of the friends list
+  bool canSync = gSocialCfg.configured() && !socialSyncBusy();
+  uint16_t sbg = socialSyncBusy() ? 0x4C98 : canSync ? UI_WHITE : UI_TRACK_TEXT;
+  uint16_t sfg = socialSyncBusy() ? UI_WHITE : canSync ? UI_INK : 0x8410;
+  gfx->fillRoundRect(FR_SYNC_X, FR_SYNC_Y, FR_SYNC_W, FR_SYNC_H, 12, sbg);
+  gfx->drawRoundRect(FR_SYNC_X, FR_SYNC_Y, FR_SYNC_W, FR_SYNC_H, 12, UI_INK);
+  uiTextFit(UIF_SMALL, CX, FR_SYNC_Y + 25, socialSyncBusy() ? T(S_SYNCING) : T(S_SYNC_NOW), sfg, 1, FR_SYNC_W - 16);
+
+  uiText(UIF_SMALL, CX, 414, T(S_BACK), UI_TRACK_TEXT, 1);
 
   // Care Package picker modal overlay
   if (friendsCareIdx >= 0 && friendsCareIdx < gSocial.memberCount) {
@@ -10998,7 +11052,7 @@ void friendsTap(int16_t x, int16_t y) {
     }
   }
 
-  // Top action pills
+  // Top navigation tabs: GROUP | RAID | TRADE | CARDS
   const int ax[4] = { 58, 146, 234, 322 };
   const int aw = 82;
   if (y >= FR_ACT_Y && y <= FR_ACT_Y + FR_ACT_H) {
@@ -11006,7 +11060,7 @@ void friendsTap(int16_t x, int16_t y) {
       if (x < ax[i] || x > ax[i] + aw) continue;
       sfxPlay(SFX_TAP);
       if (i == 0) {
-        if (!gSocialCfg.configured() || !socialTriggerSync(pet, party, rtcEpoch(), true)) sfxPlay(SFX_DENY);
+        return;  // already on Group list
       } else if (i == 1) {
         raidLobbyOpen = true;
         ensureWildMon();
@@ -11022,6 +11076,17 @@ void friendsTap(int16_t x, int16_t y) {
       }
       return;
     }
+  }
+
+  // Bottom SYNC NOW button
+  if (x >= FR_SYNC_X && x <= FR_SYNC_X + FR_SYNC_W &&
+      y >= FR_SYNC_Y && y <= FR_SYNC_Y + FR_SYNC_H) {
+    if (gSocialCfg.configured() && socialTriggerSync(pet, party, rtcEpoch(), true)) {
+      sfxPlay(SFX_TAP);
+    } else {
+      sfxPlay(SFX_DENY);
+    }
+    return;
   }
 
   // Brother rows
@@ -11119,28 +11184,26 @@ void renderRaidLobby() {
   }
   if (bd[0]) uiTextFit(UIF_TINY, CX, 302, bd, UI_TRACK_TEXT, 1, 330);
 
-  // Bottom CTA button (y=320..372)
+  // Bottom CTA / status message (y=320..374)
   if (r.canClaim && r.defeated && !r.claimed && r.myDamage > 0) {
     gfx->fillRoundRect(93, 320, 280, 50, 14, 0xFEA0);
     gfx->drawRoundRect(93, 320, 280, 50, 14, UI_INK);
     uiTextFit(UIF_SMALL, CX, 352, T(S_RAID_CLAIM), UI_INK, 1, 260);
   } else if (r.fightReady(ep)) {
-    char cta[32];
-    snprintf(cta, sizeof(cta), "%s (%u/2)", T(S_RAID_PICK), (unsigned)(r.attemptsUsed + 1));
-    gfx->fillRoundRect(93, 320, 280, 50, 14, C565(0xd8, 0x28, 0x38));
-    gfx->drawRoundRect(93, 320, 280, 50, 14, UI_INK);
-    uiTextFit(UIF_SMALL, CX, 352, cta, UI_WHITE, 1, 260);
+    gfx->fillRoundRect(113, 320, 240, 50, 14, C565(0xd8, 0x28, 0x38));
+    gfx->drawRoundRect(113, 320, 240, 50, 14, UI_INK);
+    uiTextFit(UIF_SMALL, CX, 352, T(S_FIGHT), UI_WHITE, 1, 220);
   } else if (r.live && !r.defeated && r.attemptsUsed == 1) {
     uint32_t cd = r.cooldownLeft(ep);
-    char hl[32];
-    snprintf(hl, sizeof(hl), T(S_RAID_HEAL_FMT), (unsigned)(cd / 3600), (unsigned)((cd % 3600) / 60));
-    gfx->fillRoundRect(93, 320, 280, 50, 14, UI_TRACK_TEXT);
-    gfx->drawRoundRect(93, 320, 280, 50, 14, UI_INK);
-    uiTextFit(UIF_SMALL, CX, 352, hl, UI_INK, 1, 260);
+    char l2[40];
+    snprintf(l2, sizeof(l2), T(S_RAID_HEAL_2_FMT), (unsigned)(cd / 3600), (unsigned)((cd % 3600) / 60));
+    uiTextFit(UIF_SMALL, CX, 338, T(S_RAID_HEAL_1), UI_INK, 1, 320);
+    uiTextFit(UIF_SMALL, CX, 362, l2, UI_BAR_WARN, 1, 320);
+  } else if (r.live && !r.defeated && r.attemptsUsed >= 2) {
+    uiTextFit(UIF_SMALL, CX, 338, T(S_RAID_NOATT_1), UI_INK, 1, 320);
+    uiTextFit(UIF_TINY, CX, 362, T(S_RAID_NOATT_2), UI_TRACK_TEXT, 1, 330);
   } else {
-    gfx->fillRoundRect(93, 320, 280, 50, 14, UI_TRACK_TEXT);
-    gfx->drawRoundRect(93, 320, 280, 50, 14, UI_INK);
-    uiTextFit(UIF_SMALL, CX, 352, r.claimed ? "REWARD CLAIMED" : "ATTEMPTS USED (2/2)", 0x8410, 1, 260);
+    uiTextFit(UIF_SMALL, CX, 352, r.claimed ? "REWARD CLAIMED" : T(S_RAID_OFF), UI_TRACK_TEXT, 1, 280);
   }
 
   uiText(UIF_SMALL, CX, 412, T(S_BACK), UI_TRACK_TEXT, 1);
@@ -11191,8 +11254,8 @@ static bool raidCandSelected(int16_t id) {
 void raidLobbyTap(int16_t x, int16_t y) {
   uint32_t ep = rtcEpoch();
   const SocialRaid &r = gSocial.raid;
-  if (r.active && x >= 93 && x <= 373 && y >= 320 && y <= 370) {
-    if (r.canClaim && r.defeated && !r.claimed && r.myDamage > 0) {
+  if (r.active && y >= 320 && y <= 370) {
+    if (r.canClaim && r.defeated && !r.claimed && r.myDamage > 0 && x >= 93 && x <= 373) {
       pet.grantRaidVictory();
       socialQueueRaidClaim(r.weekendKey);
       socialTriggerSync(pet, party, ep, true);
@@ -11201,7 +11264,7 @@ void raidLobbyTap(int16_t x, int16_t y) {
       ensureWildMon();
       return;
     }
-    if (r.fightReady(ep)) {
+    if (r.fightReady(ep) && x >= 113 && x <= 353) {
       raidPickOpen = true;
       raidPickPage = 0;
       raidPickSelCount = 0;
@@ -11212,8 +11275,6 @@ void raidLobbyTap(int16_t x, int16_t y) {
       sfxPlay(SFX_TAP);
       return;
     }
-    sfxPlay(SFX_DENY);
-    return;
   }
   raidLobbyOpen = false;
   ensureWildMon();

@@ -5,6 +5,10 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
+#ifdef ESP_PLATFORM
+#include <esp_system.h>
+#endif
 
 SocialConfig gSocialCfg;
 SocialState  gSocial;
@@ -97,9 +101,27 @@ bool socialPickPlaydateSpecies(const SocialMember &m, int16_t &dexOut,
 // NVS persistence
 // ---------------------------------------------------------------------------
 
+static uint32_t sIdState = 0;
+
+static uint32_t nextIdWord() {
+  if (sIdState == 0) {
+#ifdef ESP_PLATFORM
+    uint64_t mac = ESP.getEfuseMac();
+    sIdState = (uint32_t)(mac ^ (mac >> 24)) ^ (uint32_t)millis() ^ 0xA511E9B3u;
+#else
+    sIdState = (uint32_t)time(nullptr) ^ (uint32_t)millis() ^ (uint32_t)(uintptr_t)&sIdState ^ 0xA511E9B3u;
+#endif
+    if (sIdState == 0) sIdState = 0x12345678u;
+  }
+  sIdState ^= sIdState << 13;
+  sIdState ^= sIdState >> 17;
+  sIdState ^= sIdState << 5;
+  return sIdState;
+}
+
 static void makeId(char *out, size_t cap, const char *prefix) {
-  uint32_t a = (uint32_t)millis() ^ (uint32_t)random(0x7FFFFFFF);
-  uint32_t b = (uint32_t)random(0x7FFFFFFF);
+  uint32_t a = nextIdWord() ^ (uint32_t)millis();
+  uint32_t b = nextIdWord();
   snprintf(out, cap, "%s%06x%04x", prefix, (unsigned)(a & 0xFFFFFFu), (unsigned)(b & 0xFFFFu));
 }
 

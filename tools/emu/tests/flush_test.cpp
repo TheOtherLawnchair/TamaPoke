@@ -95,6 +95,8 @@ int main(){
   for (uint8_t p=0;p<4;p++){ clearAll(); cardOpen=true; cardPage=p;
     char n[16]; snprintf(n,sizeof(n),"card%u",p); check(n); }
   clearAll(); startBattle(9,50); check("battle");
+  // Regression: launching a Raid battle while Friends is open must draw battle, not Friends
+  clearAll(); friendsOpen=true; startBattle(150,73); check("raidbattle"); crumbIs("battle");
   // The detail sheets and the release confirm drawn over them. A creature has to
   // be IN the slot: an empty one falls through to the grid, which flushes for a
   // different reason and would pass without ever drawing a sheet.

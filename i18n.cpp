@@ -66,7 +66,9 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "INCURSION", "ELEGIR 1-3 Y LUCHAR", "COBRAR PREMIO", "CURANDO: %uh %um", "Sin incursion activa", "RAIDS %u",
     "CAMBIOS", "POSTALES", "ANIMAR", "PREMIO", "REGALAR BALL",
     "ANIMAR", "ANIMADO", "NUEVO CAMBIO", "ACEPTAR", "RECHAZAR", "EN CAMBIO",
-    "EO: %s", "%s de %s vino a jugar!", "Huevo Dorado!", },
+    "EO: %s", "%s de %s vino a jugar!", "Huevo Dorado!",
+    "GRUPO", "Tus Pokemon se curan!", "Vuelve en %02u:%02u.",
+    "No quedan intentos.", "Ahora depende de tu equipo!", },
   // ---------------- EN ----------------
   {
     "Evolving!", "Yum yum!", "It likes it!", "It's hungry!", "Needs a bath!",
@@ -127,7 +129,9 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "WEEKEND RAID", "PICK 1-3 & FIGHT", "CLAIM REWARD", "HEALING: %uh %um", "No active raid", "RAIDS %u",
     "TRADES", "POSTCARDS", "CHEER", "TREAT", "GIFT BALL",
     "SEND CHEERS", "CHEERED", "NEW TRADE", "ACCEPT", "DECLINE", "IN TRADE",
-    "OT: %s", "%s's %s came to play!", "Golden Egg!", },
+    "OT: %s", "%s's %s came to play!", "Golden Egg!",
+    "GROUP", "Your Pokemon are healing!", "Come back in %02u:%02u.",
+    "No more attempts remaining.", "It's all up to your team, now!", },
   // ---------------- FR ----------------
   {
     "Il evolue!", "Miam miam!", "Il aime ca!", "Il a faim!", "Besoin d'un bain!",
@@ -187,7 +191,9 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "RAID WEEKEND", "CHOISIR 1-3 & LUTTER", "RECLAMER", "SOIN: %uh %um", "Aucun raid actif", "RAIDS %u",
     "ECHANGES", "CARTES", "ENCOURAGER", "FRIANDISE", "OFFRIR BALL",
     "BRAVO", "APPLAUDI", "NOUV. ECHANGE", "ACCEPTER", "REFUSER", "EN ECHANGE",
-    "DO: %s", "%s de %s vient jouer!", "Oeuf Dore!", },
+    "DO: %s", "%s de %s vient jouer!", "Oeuf Dore!",
+    "GROUPE", "Tes Pokemon guerissent!", "Reviens dans %02u:%02u.",
+    "Plus aucun essai.", "Tout depend de ton equipe!", },
   // ---------------- DE ----------------
   {
     "Entwickelt sich!", "Mampf mampf!", "Gefaellt ihm!", "Hat Hunger!", "Braucht ein Bad!",
@@ -247,7 +253,9 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "WOCHENEND-RAID", "1-3 WAHLEN & KAMPF", "BELOHNUNG", "HEILT: %uh %um", "Kein Raid aktiv", "RAIDS %u",
     "TAUSCH", "POSTKARTEN", "ANFEUERN", "LECKERLI", "BALL SCHENKEN",
     "JUBELN", "GEJUBELT", "NEUER TAUSCH", "ANNEHMEN", "ABLEHNEN", "IM TAUSCH",
-    "OT: %s", "%s von %s spielt mit!", "Goldenes Ei!", },
+    "OT: %s", "%s von %s spielt mit!", "Goldenes Ei!",
+    "GRUPPE", "Deine Pokemon heilen!", "Komm in %02u:%02u wieder.",
+    "Keine Versuche mehr.", "Jetzt liegt es am Team!", },
   // ---------------- IT ----------------
   {
     "Si evolve!", "Gnam gnam!", "Gli piace!", "Ha fame!", "Vuole un bagno!",
@@ -307,7 +315,9 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "RAID WEEKEND", "SCEGLI 1-3 E LOTTA", "RISCATTA", "CURA: %uh %um", "Nessun raid attivo", "RAID %u",
     "SCAMBI", "CARTOLINE", "TIFA", "GOLOSITA", "REGALA BALL",
     "APPLAUDI", "APPLAUDITO", "NUOVO SCAMBIO", "ACCETTA", "RIFIUTA", "IN SCAMBIO",
-    "AO: %s", "%s di %s gioca qui!", "Uovo d'Oro!", },
+    "AO: %s", "%s di %s gioca qui!", "Uovo d'Oro!",
+    "GRUPPO", "I tuoi Pokemon si curano!", "Torna tra %02u:%02u.",
+    "Nessun tentativo rimasto.", "Ora tocca alla tua squadra!", },
   // ---------------- PT ----------------
   {
     "Evoluindo!", "Nham nham!", "Ele gosta!", "Esta com fome!", "Precisa de banho!",
@@ -367,7 +377,9 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "RAID SEMANAL", "ESCOLHER 1-3 E LUTAR", "RESGATAR", "CURA: %uh %um", "Sem raid ativa", "RAIDS %u",
     "TROCAS", "POSTAIS", "TORCER", "PETISCO", "DAR BOLA",
     "APLAUDIR", "APLAUDIDO", "NOVA TROCA", "ACEITAR", "RECUSAR", "EM TROCA",
-    "TO: %s", "%s de %s veio brincar!", "Ovo Dourado!", },
+    "TO: %s", "%s de %s veio brincar!", "Ovo Dourado!",
+    "GRUPO", "Seus Pokemon se curam!", "Volte em %02u:%02u.",
+    "Sem mais tentativas.", "Agora e com sua equipe!", },
   // ---------------- ZH (simplified) ----------------
   // The only rows allowed non-ASCII: glyphs come from cjkfont.h (tools/gen_cjk.py).
   {
@@ -429,7 +441,9 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "周末团体战", "选1-3只出战", "领取奖励", "恢复中: %u时%u分", "暂无团体战", "团体战胜 %u",
     "交换", "明信片", "加油", "点心", "送精灵球",
     "送出加油", "已加油", "发起交换", "接受", "拒绝", "交换中",
-    "初训家: %s", "%s的%s来玩了!", "黄金蛋!", },
+    "初训家: %s", "%s的%s来玩了!", "黄金蛋!",
+    "群组", "你的宝可梦正在恢复!", "请在 %02u:%02u 后再来。",
+    "已无剩余挑战次数。", "现在全看你的队友了!", },
   // ---------------- KO ----------------
   {
     "진화 중!", "냠냠!", "좋아해요!", "배고파요!", "목욕이 필요해요!",
@@ -490,7 +504,9 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "주말 레이드", "1-3마리 선택", "보상 받기", "회복 중: %u시간%u분", "진행 중인 레이드 없음", "레이드 승 %u",
     "교환", "엽서", "응원", "간식", "볼 선물",
     "응원 보내기", "응원함", "새 교환", "수락", "거절", "교환 중",
-    "어버이: %s", "%s의 %s가 놀러왔어요!", "황금 알!", },
+    "어버이: %s", "%s의 %s가 놀러왔어요!", "황금 알!",
+    "그룹", "포켓몬이 회복 중이에요!", "%02u:%02u 후에 다시 오세요.",
+    "남은 도전 횟수가 없어요.", "이제 팀원들에게 달렸어요!", },
 };
 
 // Medal names in their three lengths [language][medal].
