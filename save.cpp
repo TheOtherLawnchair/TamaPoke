@@ -41,8 +41,12 @@ const SaveField SAVE_FIELDS[] = {
   { "hcday", SK_U32 },  { "pkday", SK_U32 },  { "pkcnt", SK_U8 },
   { "pkhr", SK_U8 },    { "mgday", SK_U32 },  { "mgmsk", SK_U8 },
   { "mflg", SK_U32 },
+  // private-group community (OT tags, Raid Blessing & victories, Outbox locks)
+  { "pet_ot", SK_STR }, { "rbls", SK_BOOL },  { "erbl", SK_BOOL },
+  { "egld", SK_BOOL },  { "rwin", SK_U16 },
   // the banked creatures
   { "party", SK_BYTES }, { "box", SK_BYTES },
+  { "party_ot", SK_BYTES }, { "box_ot", SK_BYTES }, { "box_lck", SK_BYTES },
   // settings, so a restored device plays the way it did
   { "lang", SK_U8 },    { "snd", SK_BOOL },   { "vol", SK_U8 },
   { "vol2", SK_U8 },

@@ -1,0 +1,315 @@
+// Unit tests for the Private-Group Async Community System (firmware core):
+//   1. Exact Golden Egg & Raid Blessing probability table + 1/8 shiny floor +
+//      +1 guaranteed 31 IV + Runaway Curse neutralization.
+//   2. Playdate 11-minute clear-runway hold without shifting nextSpawnEpoch,
+//      daily 2-visit cap, and banked Party fallback.
+//   3. Permanent OT tag persistence through Box -> Active (raiseFromBox) ->
+//      Evolution -> snapshotForParty -> Party/Box, plus legacy NVS migration.
+//   4. Outbox lock protection across release, swap, and boxCompact.
+//   5. Burst-sync auto-scheduler (60m wake, 30m USB, <15% bat skip, backoff).
+//   6. Sync JSON builder + parser roundtrip (raid alert once, care packages,
+//      cheers, postcards, 2-way trade settlement with OT + Link anim, queue ack).
+//   7. Locked Lv 73 Raid Boss combatant HP parity with server raid_pool.py.
+#include "Arduino.h"
+#include "Preferences.h"
+#include "pet.h"
+#include "party.h"
+#include "battle.h"
+#include "social.h"
+#include "dex.h"
+#include <cstdio>
+#include <cstring>
+
+uint32_t g_seed = 42;
+FakeSerial Serial;
+FakeESP ESP;
+FakeWire Wire;
+void FakeESP::restart() { exit(0); }
+int FakeSerial::available() { return 0; }
+String FakeSerial::readStringUntil(char) { return String(""); }
+uint32_t g_ms = 1000;
+uint32_t millis() { return g_ms; }
+void sfxPlay(uint8_t) {}
+
+static int bad = 0;
+static void ck(bool ok, const char *msg) {
+  printf("%s  %s\n", ok ? "PASS" : "FAIL", msg);
+  if (!ok) bad++;
+}
+
+int main() {
+  // -------------------------------------------------------------------------
+  // 1. Egg Probability Table (Normal, Raid Blessed, Farewell, Golden, Curse)
+  // -------------------------------------------------------------------------
+  {
+    EggOdds n = calcEggOdds(false, false, false, true, 0);
+    ck(n.legTenths == 30 && n.rareTenths == 270 && n.shinyDenom == 48 &&
+       !n.guaranteed31 && !n.isGolden && !n.isRaidBlessed,
+       "Normal egg: 3.0% Leg, 27.0% Rare, 70.0% Common, 1/48 shiny, standard IVs");
+
+    EggOdds rb = calcEggOdds(false, true, false, true, 0);
+    ck(rb.legTenths == 75 && rb.rareTenths == 350 && rb.shinyDenom == 36 &&
+       rb.guaranteed31 && !rb.isGolden && rb.isRaidBlessed,
+       "Raid Blessed alone: 7.5% Leg, 35.0% Rare, 57.5% Common, 1/36 shiny, +1 31 IV");
+
+    EggOdds fw = calcEggOdds(true, false, false, true, 0);
+    ck(fw.legTenths == 100 && fw.rareTenths == 450 && fw.shinyDenom == 24 &&
+       !fw.guaranteed31 && !fw.isGolden && !fw.isRaidBlessed,
+       "Farewell Blessed: 10.0% Leg, 45.0% Rare, 45.0% Common, 1/24 shiny, standard IVs");
+
+    EggOdds gld = calcEggOdds(true, true, false, true, 0);
+    ck(gld.legTenths == 150 && gld.rareTenths == 600 && gld.shinyDenom == 16 &&
+       gld.guaranteed31 && gld.isGolden && gld.isRaidBlessed,
+       "Golden Egg (Farewell+Raid): 15.0% Leg, 60.0% Rare, 25.0% Common, 1/16 shiny, +1 31 IV");
+
+    EggOdds gldCap = calcEggOdds(true, true, false, true, 14);
+    ck(gldCap.shinyDenom == 8,
+       "Golden Egg + max careBonus respects 1/8 hard shiny floor");
+
+    EggOdds cursed = calcEggOdds(false, false, true, true, 0);
+    ck(cursed.legTenths == 0 && cursed.rareTenths == 0 && !cursed.guaranteed31,
+       "Runaway Curse without Raid Blessing: common only");
+
+    EggOdds neut = calcEggOdds(false, true, true, true, 0);
+    ck(neut.legTenths == 30 && neut.rareTenths == 270 && neut.shinyDenom == 48 &&
+       !neut.guaranteed31 && !neut.isGolden && !neut.isRaidBlessed,
+       "Runaway Curse + Raid Blessing neutralizes to Normal (no guaranteed 31 IV, not golden)");
+  }
+
+  // Verify hatch() actually guarantees +1 perfect 31 IV on Raid-Blessed eggs
+  {
+    nvs().clear();
+    Pet p;
+    p.begin();
+    p.chooseStarter(4);
+    p.eggTap(); p.eggTap(); p.eggTap();  // hatch starter
+    p.grantRaidVictory();
+    ck(p.raidBlessed && p.raidWins == 1 && p.balls[BALL_ULTRA] == 3,
+       "grantRaidVictory sets raidBlessed, increments raidWins, awards +3 Ultra Balls");
+    p.lastEnd = CER_FAREWELL;
+    p.newEgg();
+    ck(p.hasGoldenEgg() && p.eggGolden && p.eggRaidBlessed && !p.raidBlessed,
+       "newEgg consumes raidBlessed into Golden Egg");
+    p.eggTap(); p.eggTap(); p.eggTap();
+    bool has31 = (p.ivAtk == 31 || p.ivDef == 31 || p.ivSpe == 31 || p.ivHp == 31);
+    ck(has31 && !p.eggRaidBlessed && !p.eggGolden,
+       "Golden Egg hatch guarantees at least one 31 IV and clears egg flags");
+
+    // Runaway Curse neutralization consumes raidBlessed without golden shimmer
+    p.raidBlessed = true;
+    p.lastEnd = CER_RUNAWAY;
+    p.newEgg();
+    ck(!p.raidBlessed && !p.hasGoldenEgg() && !p.eggRaidBlessed && !p.eggGolden,
+       "Runaway + raidBlessed consumes blessing to neutralize curse (no golden egg)");
+  }
+
+  // -------------------------------------------------------------------------
+  // 2. Playdate 11-Minute Clear-Runway Hold & Party Fallback
+  // -------------------------------------------------------------------------
+  {
+    uint32_t now = 1770000000UL;
+    uint32_t nextWildNear = now + 600;   // 10 min away (< 11 min runway!)
+    uint32_t nextWildFar  = now + 660;   // exactly 11 min away
+    ck(!socialCanStartPlaydate(true, false, nextWildNear, now, false, 0),
+       "Playdate held queued when nextSpawnEpoch is < 11 min away (600s)");
+    ck(!socialCanStartPlaydate(true, true, nextWildFar, now, false, 0),
+       "Playdate held queued while wild spawn is active");
+    ck(!socialCanStartPlaydate(true, false, nextWildFar, now, false, 2),
+       "Playdate blocked once daily 2-visit cap is reached");
+    ck(socialCanStartPlaydate(true, false, nextWildFar, now, false, 0),
+       "Playdate starts cleanly when >= 11 min clear runway (660s)");
+
+    // Verify socialTryStartPlaydateOnWake NEVER shifts nextSpawnEpoch
+    nvs().clear();
+    Pet p; p.begin(); p.dbgHatchAs(25, false);
+    p.nextSpawnEpoch = now + 400;
+    p.spawnEndEpoch = p.nextSpawnEpoch + WILD_WINDOW_SEC;
+    socialLoad();
+    gSocial.playdate.queued = true;
+    snprintf(gSocial.playdate.fromDevice, sizeof(gSocial.playdate.fromDevice), "bro1");
+    snprintf(gSocial.playdate.trainerName, sizeof(gSocial.playdate.trainerName), "MIKE");
+    gSocial.playdate.dex = 6;
+    snprintf(gSocial.playdate.nick, sizeof(gSocial.playdate.nick), "CHARIZARD");
+    ck(!socialTryStartPlaydateOnWake(now, p) && gSocial.playdate.queued && !gSocial.playdate.active &&
+       p.nextSpawnEpoch == now + 400,
+       "Wake playdate stays queued on <11m runway and never modifies nextSpawnEpoch");
+
+    p.nextSpawnEpoch = now + 900;
+    p.spawnEndEpoch = p.nextSpawnEpoch + WILD_WINDOW_SEC;
+    ck(socialTryStartPlaydateOnWake(now, p) && gSocial.playdate.active && !gSocial.playdate.queued &&
+       p.nextSpawnEpoch == now + 900,
+       "Wake playdate launches cleanly on >=11m runway without touching nextSpawnEpoch");
+
+    // Party fallback when brother is on an egg or missing local SD pack
+    SocialMember m;
+    m.isEgg = true; m.speciesId = -1;
+    m.partyDex[0] = 131; m.partyShiny[0] = 1; m.partyCount = 1;
+    int16_t pdex = 0; bool pshy = false; char pnick[12] = "";
+    ck(socialPickPlaydateSpecies(m, pdex, pshy, pnick) && pdex == 131 && pshy,
+       "Playdate falls back to brother's banked Party snapshot when brother is on an egg");
+  }
+
+  // -------------------------------------------------------------------------
+  // 3. Permanent OT Tag Persistence (Box -> Active -> Evo -> Party) + Legacy NVS
+  // -------------------------------------------------------------------------
+  {
+    nvs().clear();
+    // Simulate legacy v4.0 NVS save (30-byte PartyMon blob ONLY, no box_ot/party_ot/pet_ot)
+    static_assert(sizeof(PartyMon) == 30, "PartyMon must remain 30 bytes for NVS migration");
+    {
+      Preferences pr;
+      pr.begin("tamapoke", false);
+      PartyMon legacy[PARTY_SLOTS];
+      legacy[0].dex = 6; legacy[0].level = 55; legacy[0].ivAtk = 25;
+      pr.putBytes("party", legacy, sizeof(legacy));
+      pr.end();
+    }
+    party.begin();
+    ck(party.slots[0].dex == 6 && party.slots[0].level == 55 && party.slotOtAt(0)[0] == 0,
+       "Legacy 30-byte PartyMon NVS blob loads cleanly with empty OT and unlocked slots");
+
+    // Traded wildUntrained Charmander (#4) with OT = "MIKE"
+    Pet p; p.begin(); p.dbgHatchAs(25, false);
+    PartyMon traded = p.makeWildCaughtMon(4, false);
+    ck(party.boxAdd(traded, "MIKE"), "Added traded wildUntrained Charmander with OT MIKE");
+    ck(strcmp(party.boxOtAt(0), "MIKE") == 0, "Box stores OT MIKE");
+
+    // Move to waiting egg, then raise from Box
+    p.newEgg();
+    ck(p.raiseFromBox(party.box[0], party.boxOtAt(0)), "raiseFromBox accepts traded wildUntrained mon");
+    ck(strcmp(p.ot, "MIKE") == 0, "Active pet inherits permanent OT MIKE");
+
+    // Evolve Charmander -> Charmeleon -> Charizard: OT must stay MIKE!
+    p.ageMinutes = 40UL * MINUTES_PER_LEVEL;
+    p.fullness = p.joy = p.energy = p.hygiene = 95;
+    p.evolve();
+    ck(p.speciesId == 5 && strcmp(p.ot, "MIKE") == 0, "First evolution preserves OT MIKE");
+    p.evolve();
+    ck(p.speciesId == 6 && strcmp(p.ot, "MIKE") == 0 && p.pendingPostcardKind == SOC_PC_FINAL_EVO,
+       "Final-form evolution preserves OT MIKE and queues final_evo postcard");
+
+    // Farewell -> snapshotForParty -> Party preserves OT MIKE!
+    p.ageMinutes = FAREWELL_AGE_MIN + 60;
+    p.startFarewell();
+    g_ms += CEREMONY_MS + 100;
+    p.update(g_ms);
+    ck(p.endedKind == CER_FAREWELL && strcmp(p.endedOt, "MIKE") == 0,
+       "Farewell snapshot preserves OT MIKE before newEgg clears active pet");
+    ck(p.ot[0] == 0, "New egg clears active pet OT");
+    party.add(p.endedMon, p.endedOt);
+    ck(strcmp(party.slotOtAt(1), "MIKE") == 0, "Banked Party member permanently retains OT MIKE");
+  }
+
+  // -------------------------------------------------------------------------
+  // 4. Outbox Lock Protection Across Release, Swap & boxCompact
+  // -------------------------------------------------------------------------
+  {
+    nvs().clear();
+    party.begin();
+    PartyMon a; a.dex = 1; a.level = 10;
+    PartyMon b; b.dex = 4; b.level = 20;
+    PartyMon c; c.dex = 7; c.level = 30;
+    party.boxAdd(a, "A");
+    party.boxAdd(b, "B");
+    party.boxAdd(c, "C");
+    party.boxSetLocked(2, true);  // lock Squirtle at slot 2
+    party.boxReleaseAt(2);
+    ck(!party.box[2].empty() && party.boxIsLocked(2), "Locked Box slot refuses release");
+    party.swapPartyBox(0, 2);
+    ck(party.slots[0].empty() && party.box[2].dex == 7, "Locked Box slot refuses party swap");
+    party.boxReleaseAt(0);  // release unlocked slot 0 -> compact shifts slot 2 to slot 1!
+    party.boxCompact();
+    ck(party.box[1].dex == 7 && party.boxIsLocked(1) && strcmp(party.boxOtAt(1), "C") == 0 &&
+       !party.boxIsLocked(2),
+       "boxCompact shifts OT and Outbox trade lock bit cleanly in lockstep");
+  }
+
+  // -------------------------------------------------------------------------
+  // 5. Burst-Sync Auto Scheduler & Exponential Backoff
+  // -------------------------------------------------------------------------
+  {
+    uint32_t now = 1770010000UL;
+    ck(!socialCanAutoSync(false, true, 100, now, 0, 0, true), "Unconfigured group stays dormant");
+    ck(!socialCanAutoSync(true, false, 14, now, 0, 0, true), "Skips auto-sync below 15% unplugged");
+    ck(socialCanAutoSync(true, true, 10, now, 0, 0, false), "Allows USB auto-sync even below 15%");
+    ck(!socialCanAutoSync(true, false, 80, now, now - 1800, 0, true), "Enforces 60-min battery wake cooldown");
+    ck(socialCanAutoSync(true, false, 80, now, now - 3600, 0, true), "Allows battery sync after 60-min cooldown on wake");
+    ck(!socialCanAutoSync(true, true, 80, now, now - 1200, 0, false), "Enforces 30-min USB interval");
+    ck(socialCanAutoSync(true, true, 80, now, now - 1800, 0, false), "Allows USB sync every 30 min");
+    ck(socialBackoffSec(1) == 60 && socialBackoffSec(2) == 120 && socialBackoffSec(5) == 900,
+       "Exponential fast-fail backoff scales 60s -> 120s -> ... -> 900s cap");
+  }
+
+  // -------------------------------------------------------------------------
+  // 6. Sync JSON Roundtrip (Raid Alert, Care, Cheers, Postcards, 2-Way Trade)
+  // -------------------------------------------------------------------------
+  {
+    nvs().clear();
+    Pet p; p.begin(); p.dbgHatchAs(25, false); p.renameTrainer("SEAN");
+    p.joy = 50; p.fullness = 50; p.setBalls(5, 0, 0, 0);
+    party.begin();
+    socialLoad();
+    socialSaveConfig("http://127.0.0.1:8080", "BROS", "secret");
+    // Offer slot 0 in Box
+    PartyMon outMon = p.makeWildCaughtMon(133, false);
+    party.boxAdd(outMon);
+    char tid[25] = "";
+    ck(socialQueueTradeOffer("bro-mike", 0, "SEAN", tid) && party.boxIsLocked(0),
+       "socialQueueTradeOffer locks Box slot and queues trade_offer");
+
+    char req[4096];
+    size_t rlen = socialBuildSyncJson(req, sizeof(req), p, party, 1770020000UL);
+    ck(rlen > 80 && strstr(req, "\"groupCode\":\"BROS\"") && strstr(req, "\"type\":\"trade_offer\""),
+       "socialBuildSyncJson serializes group auth, snapshot, and queued trade_offer");
+
+    // Simulate server response: accepts our event, delivers a Great Ball gift,
+    // an incoming cheer, a live Weekend Raid, and an accepted trade returning Lapras!
+    char resp[4096];
+    snprintf(resp, sizeof(resp),
+      "{\"serverTs\":1770020010,\"acceptedEvents\":[\"%s\"],"
+      "\"members\":[{\"deviceId\":\"bro-mike\",\"trainerName\":\"MIKE\",\"speciesId\":131,"
+      "\"shiny\":true,\"nick\":\"NESSIE\",\"level\":60,\"isEgg\":false,\"dexCount\":80,\"streak\":5,\"lastSyncTs\":1770020000,\"party\":[]}],"
+      "\"carePackages\":[{\"id\":\"c1\",\"fromDevice\":\"bro-mike\",\"fromName\":\"MIKE\",\"kind\":\"ball\",\"ballType\":1,\"createdAt\":1770020005}],"
+      "\"cheers\":[{\"postcardId\":\"pc1\",\"fromDevice\":\"bro-mike\",\"fromName\":\"MIKE\",\"createdAt\":1770020006}],"
+      "\"postcards\":[{\"id\":\"pc2\",\"fromDevice\":\"bro-mike\",\"fromName\":\"MIKE\",\"kind\":\"shiny\",\"speciesId\":131,\"shiny\":true,\"extra\":\"\",\"createdAt\":1770020008,\"cheered\":false}],"
+      "\"trades\":[{\"id\":\"%s\",\"fromDevice\":\"%s\",\"fromName\":\"SEAN\",\"toDevice\":\"bro-mike\",\"toName\":\"MIKE\","
+      "\"offerMon\":{\"dex\":133,\"level\":1,\"medals\":32768,\"ivAtk\":20,\"ivDef\":20,\"ivSpe\":20,\"ivHp\":20,\"trAtk\":0,\"trDef\":0,\"trSpe\":0,\"shiny\":false,\"nick\":\"\",\"moves\":[33,0,0,0],\"ot\":\"SEAN\"},"
+      "\"returnMon\":{\"dex\":131,\"level\":50,\"medals\":0,\"ivAtk\":28,\"ivDef\":28,\"ivSpe\":25,\"ivHp\":30,\"trAtk\":40,\"trDef\":40,\"trSpe\":30,\"shiny\":true,\"nick\":\"NESSIE\",\"moves\":[57,58,0,0],\"ot\":\"MIKE\"},"
+      "\"status\":\"accepted\",\"createdAt\":1770020000,\"expiresAt\":1770624800}],"
+      "\"raid\":{\"active\":true,\"live\":true,\"weekendKey\":\"2026-02-06\",\"bossDex\":150,\"bossBiome\":0,"
+      "\"maxHp\":2768,\"curHp\":2400,\"startTs\":1770000000,\"endTs\":1770200000,\"defeated\":false,\"finisherName\":\"\","
+      "\"myDamage\":0,\"attemptsUsed\":0,\"cooldownSec\":0,\"canFight\":true,\"canClaim\":false,\"claimed\":false,"
+      "\"breakdown\":[{\"name\":\"MIKE\",\"damage\":368}]}}",
+      gSocial.queue[0].eventId, tid, gSocialCfg.deviceId);
+
+    ck(socialApplySyncJson(resp, p, party, 1770020010UL), "socialApplySyncJson parses full combined response");
+    ck(p.balls[BALL_GREAT] == 1, "Care Package Great Ball applied cleanly");
+    ck(p.joy == 55, "Incoming cheer granted +5 JOY");
+    ck(party.box[0].dex == 131 && party.box[0].shiny == 1 && !party.boxIsLocked(0) &&
+       strcmp(party.boxOtAt(0), "MIKE") == 0,
+       "Accepted trade replaced locked Box slot with Lapras, unlocked it, and stamped OT MIKE");
+    ck(gSocial.linkAnim.active && gSocial.linkAnim.recvDex == 131,
+       "Accepted trade triggered Link Cable animation");
+    ck(gSocial.raid.live && gSocial.raid.bossDex == 150 && gSocial.raid.curHp == 2400 &&
+       gSocial.raid.iconState(1770020010UL) == RAID_ICON_CRIMSON,
+       "Live Weekend Raid parsed with Crimson home icon state");
+    ck(gSocial.queueCount == 1 && gSocial.queue[0].type == SOC_EV_TRADE_ACK,
+       "Accepted trade_offer pruned from queue and trade_ack queued");
+  }
+
+  // -------------------------------------------------------------------------
+  // 7. Locked Lv 73 Raid Boss Combatant HP Parity
+  // -------------------------------------------------------------------------
+  {
+    Combatant boss;
+    combatantForRaidBoss(boss, 150, 0, 0);  // Mewtwo (bHp=106 -> std Lv73 HP = 106+99 = 205)
+    ck(boss.level == 73 && boss.maxHp == 205 && boss.moves[0] != 0,
+       "Lv 73 Raid Boss Mewtwo standard HP matches server formula (bHp+99=205) with real moves");
+    combatantForRaidBoss(boss, 150, 1800, 2768);
+    ck(boss.maxHp == 2768 && boss.hp == 1800,
+       "Raid Boss honors shared group maxHp and remaining curHp");
+  }
+
+  printf("%s\n", bad ? "FAILURES" : "community_test passed");
+  return bad ? 1 : 0;
+}

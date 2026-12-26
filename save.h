@@ -50,4 +50,4 @@ size_t saveExportSize();
 
 // A buffer this big holds any export. save.cpp static_asserts it against the
 // party and box sizes, so growing either fails the build instead of EXPORT.
-#define SAVE_EXPORT_MAX 6144
+#define SAVE_EXPORT_MAX 8192

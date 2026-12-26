@@ -44,27 +44,44 @@ struct PartyMon {
   bool isWildUntrained() const { return !empty() && (medals & MON_FLAG_WILD_UNTRAINED) != 0; }
 };
 
+#define OT_NAME_LEN 12  // trainer name tag preserved permanently across trades/evos
+
 class Party {
 public:
   PartyMon slots[PARTY_SLOTS];
   PartyMon box[BOX_SLOTS];
+  // Purely additive parallel NVS arrays so sizeof(PartyMon) stays 30 bytes
+  // and existing party/box blobs migrate with zero stride changes.
+  char slotOt[PARTY_SLOTS][OT_NAME_LEN];
+  char boxOt[BOX_SLOTS][OT_NAME_LEN];
+  uint8_t boxLocked[(BOX_SLOTS + 7) / 8];  // 1 bit per Box slot locked in Outbox trade
 
   void begin();                 // load from NVS
   uint8_t count() const;
   bool isFull() const { return count() >= PARTY_SLOTS; }
   int firstFree() const;        // index of the first empty slot, -1 if full
-  bool add(const PartyMon &m);  // into the first free slot; false if full
-  void replaceAt(uint8_t i, const PartyMon &m);
+  bool add(const PartyMon &m, const char *ot = nullptr);  // into the first free slot; false if full
+  void replaceAt(uint8_t i, const PartyMon &m, const char *ot = nullptr);
   void releaseAt(uint8_t i);    // free a slot again
   void save();
   uint8_t boxCount() const;
   int boxFirstFree() const;
-  bool boxAdd(const PartyMon &m);     // into the first free box slot
-  void boxReplaceAt(uint8_t i, const PartyMon &m);
+  bool boxAdd(const PartyMon &m, const char *ot = nullptr);     // into the first free box slot
+  void boxReplaceAt(uint8_t i, const PartyMon &m, const char *ot = nullptr);
   void boxReleaseAt(uint8_t i);
   void boxCompact(bool persist = true);
   void boxSave();
   bool hasWildUntrainedInBox() const;
+  // OT & trade-lock helpers
+  const char *slotOtAt(uint8_t i) const { return i < PARTY_SLOTS ? slotOt[i] : ""; }
+  const char *boxOtAt(uint8_t i) const { return i < BOX_SLOTS ? boxOt[i] : ""; }
+  void setSlotOt(uint8_t i, const char *ot);
+  void setBoxOt(uint8_t i, const char *ot);
+  bool boxIsLocked(uint8_t i) const {
+    return i < BOX_SLOTS && ((boxLocked[i >> 3] >> (i & 7)) & 1u) != 0;
+  }
+  void boxSetLocked(uint8_t i, bool locked);
+  uint8_t boxLockedCount() const;
   // Swaps a party slot with a box slot. Either may be empty, so this doubles as
   // deposit and withdraw rather than needing three separate operations.
   void swapPartyBox(uint8_t partyIdx, uint8_t boxIdx);

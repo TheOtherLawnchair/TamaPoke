@@ -26,10 +26,11 @@ python3 genproto.py "$ROOT/TamaPoke.ino"
 g++ -std=c++17 -O1 -w \
   -I. -I"$ROOT" \
   -DSPRITE_DIR="\"$ROOT/tools/sdcard/mons\"" \
+  -DTAMAPOKE_USE_CURL \
   $(sdl2-config --cflags) \
   -o tamapoke-emu \
-  sketch.cpp wavout.cpp "$ROOT/gbsynth.cpp" "$ROOT/cry.cpp" "$ROOT/pet.cpp" "$ROOT/i18n.cpp" "$ROOT/party.cpp" "$ROOT/battle.cpp" "$ROOT/link.cpp" "$ROOT/save.cpp" \
+  sketch.cpp wavout.cpp "$ROOT/gbsynth.cpp" "$ROOT/cry.cpp" "$ROOT/pet.cpp" "$ROOT/i18n.cpp" "$ROOT/party.cpp" "$ROOT/battle.cpp" "$ROOT/link.cpp" "$ROOT/save.cpp" "$ROOT/social_core.cpp" \
   host_impl.cpp font.cpp clock.cpp main_sdl.cpp \
-  $(sdl2-config --libs)
+  $(sdl2-config --libs) -lcurl -lpthread
 
 echo "built: $HERE/tamapoke-emu"

@@ -118,6 +118,10 @@ void Pet::begin() {
   pickupDay = 0; pickupCount = 0; pickupHours = 0;
   mgVarDay = 0; mgVarMask = 0;
   masterFlags = 0;
+  ot[0] = 0; endedOt[0] = 0;
+  raidBlessed = false; eggRaidBlessed = false; eggGolden = false;
+  raidWins = 0;
+  pendingPostcardKind = 0; pendingPostcardDex = 0; pendingPostcardShiny = false;
   lastMinigameBalls.clear(); lastGymBalls.clear(); lastWildBalls.clear();
   pendingBallToast.clear(); activeBallToast.clear();
   ballToastStart = 0; ballToastUntil = 0;
@@ -138,14 +142,21 @@ void Pet::newEgg() {
   weight = 0;
   speciesId = -1;
   prevSpeciesId = -1;
+  ot[0] = 0;
   for (int i = 0; i < REGION_COUNT; i++) eggByRegion[i] = 0;
-  eggTarget = pickEggSpecies();  // hidden species according to rarity and pokedex
+  bool rBls = raidBlessed;
+  EggOdds odds = calcEggOdds(lastEnd == CER_FAREWELL, rBls,
+                             lastEnd == CER_RUNAWAY,
+                             registeredCount() >= 25, careBonus());
+  eggTarget = pickEggSpecies();  // uses raidBlessed before we consume it below
   eggByRegion[region % REGION_COUNT] = eggTarget;
   starterPick = (registeredCount() == 0);  // first game: the player picks a starter
-  // shiny roll: 1/48 base, better with a farewell and with high streak/bond
-  int shinyBase = (lastEnd == CER_FAREWELL ? 24 : 48) - careBonus();
-  if (shinyBase < 8) shinyBase = 8;
-  eggShiny = (random(shinyBase) == 0);
+  eggShiny = (random(odds.shinyDenom) == 0);
+  // Consume any banked Raid Blessing (max 1 charge). On Runaway, it neutralizes
+  // the curse back to Normal without granting guaranteed31/golden visuals.
+  eggRaidBlessed = odds.isRaidBlessed;
+  eggGolden = odds.isGolden;
+  if (!starterPick) raidBlessed = false;
   // The debt lands on the creature about to hatch, and is spent doing so --
   // it is a one-day penalty, not a running total that compounds each retire.
   evoPen = retirePending ? EVO_PENALTY_LEVELS : 0;
@@ -409,7 +420,7 @@ void Pet::tick() {
 // qualify: a runaway ran off after an hour of total neglect, and letting it
 // come back on the team would remove the cost from the one ending that has any.
 // Brings a banked creature back as the live pet, frozen.
-void Pet::reviveFrom(const PartyMon &m) {
+void Pet::reviveFrom(const PartyMon &m, const char *monOt) {
   if (m.empty()) return;
   ceremony = CER_NONE;
   neglectTicks = 0;
@@ -417,6 +428,8 @@ void Pet::reviveFrom(const PartyMon &m) {
   prevSpeciesId = -1;
   eggTaps = 0;
   starterPick = false;
+  eggRaidBlessed = false;
+  eggGolden = false;
   shiny = m.shiny != 0;
   ivAtk = m.ivAtk; ivDef = m.ivDef; ivSpe = m.ivSpe; ivHp = m.ivHp;
   trAtk = m.trAtk; trDef = m.trDef; trSpe = m.trSpe;
@@ -442,12 +455,19 @@ void Pet::reviveFrom(const PartyMon &m) {
   frozen = true;
   strncpy(nick, m.nick, sizeof(nick) - 1);
   nick[sizeof(nick) - 1] = 0;
+  if (monOt && monOt[0]) {
+    strncpy(ot, monOt, sizeof(ot) - 1);
+    ot[sizeof(ot) - 1] = 0;
+  } else {
+    ot[0] = 0;
+  }
   registerSpecies(speciesId);
   save();
 }
 
 void Pet::snapshotForParty() {
   endedKind = CER_NONE;
+  endedOt[0] = 0;
   if (isEgg()) return;
   if (ceremony != CER_FAREWELL && ceremony != CER_RELEASE) return;
   // An EARLY retire gives the creature up for good -- it is not banked at all.
@@ -472,6 +492,8 @@ void Pet::snapshotForParty() {
   for (int i = 0; i < MOVE_SLOTS; i++) endedMon.moves[i] = moves[i];  // frozen too
   strncpy(endedMon.nick, nick, sizeof(endedMon.nick) - 1);
   endedMon.nick[sizeof(endedMon.nick) - 1] = 0;
+  strncpy(endedOt, ot, sizeof(endedOt) - 1);
+  endedOt[sizeof(endedOt) - 1] = 0;
   endedKind = ceremony;
 }
 
@@ -612,6 +634,62 @@ static uint8_t eggRegionFallback(uint8_t want) {
   return want;                      // no art anywhere: behave as we always did
 }
 
+EggOdds calcEggOdds(bool farewellBlessed, bool raidBlessed, bool runawayCursed,
+                    bool dexGe25, int careBonus) {
+  EggOdds o;
+  if (careBonus < 0) careBonus = 0;
+  // Runaway curse without Raid Blessing: common only, standard shiny odds.
+  if (runawayCursed && !raidBlessed) {
+    o.legTenths = 0;
+    o.rareTenths = 0;
+    int sb = 48 - careBonus;
+    o.shinyDenom = sb < 8 ? 8 : sb;
+    o.guaranteed31 = false;
+    o.isGolden = false;
+    o.isRaidBlessed = false;
+    return o;
+  }
+  // Runaway curse WITH Raid Blessing: neutralizes curse back to Normal egg
+  // (no guaranteed 31 IV, no golden shimmer).
+  bool effectiveRaid = raidBlessed && !runawayCursed;
+  bool effectiveFarewell = farewellBlessed && !runawayCursed;
+
+  int legBase = 30;
+  int rareBase = 270;
+  int shinyBase = 48;
+  if (effectiveFarewell && effectiveRaid) {
+    // Golden Egg (Farewell + Raid Stacked): 15.0% Leg, 60.0% Rare, 25.0% Common, 1/16 Shiny, +1 31 IV
+    legBase = 150;
+    rareBase = 600;
+    shinyBase = 16;
+    o.guaranteed31 = true;
+    o.isGolden = true;
+    o.isRaidBlessed = true;
+  } else if (effectiveFarewell) {
+    // Farewell Blessed (Lv 73): 10.0% Leg, 45.0% Rare, 45.0% Common, 1/24 Shiny
+    legBase = 100;
+    rareBase = 450;
+    shinyBase = 24;
+  } else if (effectiveRaid) {
+    // Raid Blessed Alone: 7.5% Leg, 35.0% Rare, 57.5% Common, 1/36 Shiny, +1 31 IV
+    legBase = 75;
+    rareBase = 350;
+    shinyBase = 36;
+    o.guaranteed31 = true;
+    o.isRaidBlessed = true;
+  }
+
+  int leg = dexGe25 ? (legBase + (careBonus / 3) * 10) : 0;
+  int rare = rareBase + careBonus * 10;
+  if (leg > 1000) leg = 1000;
+  if (leg + rare > 1000) rare = 1000 - leg;
+  int sb = shinyBase - careBonus;
+  o.legTenths = leg;
+  o.rareTenths = rare;
+  o.shinyDenom = sb < 8 ? 8 : sb;
+  return o;
+}
+
 int16_t Pet::pickEggSpecies() {
   const uint8_t use = eggRegionFallback(region % REGION_COUNT);
   const RegionInfo &rg = REGIONS[use];
@@ -621,15 +699,13 @@ int16_t Pet::pickEggSpecies() {
     return rg.starters[random(rg.starterCount)];
   }
 
+  EggOdds odds = calcEggOdds(lastEnd == CER_FAREWELL, raidBlessed,
+                             lastEnd == CER_RUNAWAY,
+                             registeredCount() >= 25, careBonus());
   uint8_t tier = R_COMUN;
-  if (lastEnd != CER_RUNAWAY) {
-    bool blessed = (lastEnd == CER_FAREWELL);
-    int rare = (blessed ? 45 : 27) + careBonus();
-    int leg = (registeredCount() >= 25) ? (blessed ? 10 : 3) + careBonus() / 3 : 0;
-    int r = random(100);
-    if (r < leg) tier = R_LEGENDARIO;
-    else if (r < leg + rare) tier = R_RARO;
-  }
+  int r = random(1000);
+  if (r < odds.legTenths) tier = R_LEGENDARIO;
+  else if (r < odds.legTenths + odds.rareTenths) tier = R_RARO;
 
   // candidates of the tier with an incomplete line; if none, drop a tier;
   // if the tier's pokedex is complete, any of the tier will do
@@ -1157,6 +1233,16 @@ void Pet::hatch() {
   // the individual's IVs (each raising is unique). They are rolled BEFORE resetting the
   // bond on purpose: the careBonus that pushes them is the previous creature's.
   rollIVs();
+  // Raid-Blessed / Golden Egg: +1 guaranteed perfect 31 IV.
+  if (eggRaidBlessed) {
+    uint8_t *ivs[4] = { &ivAtk, &ivDef, &ivSpe, &ivHp };
+    uint8_t *non31[4];
+    int n = 0;
+    for (int k = 0; k < 4; k++) if (*ivs[k] < 31) non31[n++] = ivs[k];
+    if (n > 0) *non31[random(n)] = 31;
+  }
+  eggRaidBlessed = false;
+  eggGolden = false;
   trAtk = trDef = trSpe = 0;
   goodTicks = 0;
   berryKnown = false;
@@ -1165,10 +1251,16 @@ void Pet::hatch() {
   medals = 0;
   newMedal = 0;
   nick[0] = 0;
+  ot[0] = 0;
   awayBiome = -1;
   retreatCount = 0;
   drainAccumFood = drainAccumEne = drainAccumJoy = restlessJoyAccum = 0;
   registerSpecies(speciesId);  // raised = registered in the pokedex
+  if (shiny) {
+    pendingPostcardKind = 1;
+    pendingPostcardDex = speciesId;
+    pendingPostcardShiny = true;
+  }
   // Start empty: checkLearnGates() fills the level-1 moves. Seeding from TMs
   // instead would hand a newborn FIRE BLAST, which no level 1 creature knows.
   for (int i = 0; i < MOVE_SLOTS; i++) moves[i] = 0;
@@ -1224,6 +1316,12 @@ void Pet::evolve(int16_t chosenTarget) {
   speciesId = next;
   if (awayBiome == (int8_t)homeBiome()) awayBiome = -1;
   registerSpecies(speciesId);
+  // Curated milestone postcard on reaching a final-form evolution.
+  if (speciesId >= 1 && speciesId <= DEX_COUNT && DEX_TBL[speciesId].evolvesTo == 0) {
+    pendingPostcardKind = 2;
+    pendingPostcardDex = speciesId;
+    pendingPostcardShiny = shiny;
+  }
   // Evolution reward: +3 Poke Balls and +1 Great Ball (queued for post-anim toast).
   addBalls(BALL_POKE, 3, true);
   addBalls(BALL_GREAT, 1, true);
@@ -1568,6 +1666,11 @@ void Pet::save() {
   prefs.putUInt("mgday", mgVarDay);
   prefs.putUChar("mgmsk", mgVarMask);
   prefs.putUInt("mflg", masterFlags);
+  prefs.putString("pet_ot", ot);
+  prefs.putBool("rbls", raidBlessed);
+  prefs.putBool("erbl", eggRaidBlessed);
+  prefs.putBool("egld", eggGolden);
+  prefs.putUShort("rwin", raidWins);
 }
 
 void Pet::load() {
@@ -1689,6 +1792,13 @@ void Pet::load() {
   mgVarDay = prefs.getUInt("mgday", 0);
   mgVarMask = prefs.getUChar("mgmsk", 0) & 0x07;
   masterFlags = prefs.getUInt("mflg", 0);
+  ot[0] = 0;
+  prefs.getString("pet_ot", ot, sizeof(ot));
+  ot[sizeof(ot) - 1] = 0;
+  raidBlessed = prefs.getBool("rbls", false);
+  eggRaidBlessed = prefs.getBool("erbl", false);
+  eggGolden = prefs.getBool("egld", false);
+  raidWins = prefs.getUShort("rwin", 0);
   if (!isEgg() && moveCount() == 0 && lastLearnLevel == 0) {
     // save from before moves existed: hand it the set it should already have
     // rather than a queue of every gate it ever passed
@@ -2117,14 +2227,24 @@ PartyMon Pet::makeWildCaughtMon(int16_t dex, bool isShiny) {
   if (tmp.moveCount() == 0) tmp.relearnFromLevel();
   for (int i = 0; i < MOVE_SLOTS; i++) m.moves[i] = tmp.moves[i];
   registerWildSpecies(dex, isShiny);
+  if (isShiny) {
+    pendingPostcardKind = 1;
+    pendingPostcardDex = dex;
+    pendingPostcardShiny = true;
+  }
   save();
   return m;
 }
 
-bool Pet::raiseFromBox(const PartyMon &m) {
+bool Pet::raiseFromBox(const PartyMon &m, const char *monOt) {
   if (!isEgg() || awaitingStarter()) return false;
   if (!m.isWildUntrained()) return false;
   if (m.dex < 1 || m.dex > DEX_COUNT || DEX_TBL[m.dex].rarity == R_EVO) return false;
+  // Refund a pending Raid Blessing if the player chose to raise a Box mon
+  // instead of hatching their blessed waiting egg.
+  if (eggRaidBlessed) raidBlessed = true;
+  eggRaidBlessed = false;
+  eggGolden = false;
   ceremony = CER_NONE;
   neglectTicks = 0;
   weight = 0;
@@ -2153,6 +2273,12 @@ bool Pet::raiseFromBox(const PartyMon &m) {
   fullness = 80; joy = 80; energy = 80; hygiene = 100; poops = 0;
   strncpy(nick, m.nick, sizeof(nick) - 1);
   nick[sizeof(nick) - 1] = 0;
+  if (monOt && monOt[0]) {
+    strncpy(ot, monOt, sizeof(ot) - 1);
+    ot[sizeof(ot) - 1] = 0;
+  } else {
+    ot[0] = 0;
+  }
   for (int i = 0; i < MOVE_SLOTS; i++) moves[i] = 0;
   learnQCount = 0;
   lastLearnLevel = 0;
@@ -2163,6 +2289,53 @@ bool Pet::raiseFromBox(const PartyMon &m) {
   sfxPlay(SFX_HATCH);
   save();
   return true;
+}
+
+void Pet::grantRaidVictory() {
+  raidBlessed = true;
+  raidWins++;
+  addBalls(BALL_ULTRA, 3, true);
+  save();
+}
+
+void Pet::applyPlaydateReward(bool &ballAdded) {
+  ballAdded = false;
+  if (isEgg() || ceremony != CER_NONE) return;
+  joy = clamp100(joy + 10);
+  addBond(1);
+  heartUntil = millis() + HEART_MS;
+  ballAdded = (addBalls(BALL_POKE, 1, true) > 0);
+  save();
+}
+
+void Pet::applyCarePackage(uint8_t kind, uint8_t ballType, uint8_t &ballAddedOut) {
+  ballAddedOut = 0;
+  if (kind == 0) {
+    // Cheer: +15 JOY, +2 Bond
+    if (!isEgg() && ceremony == CER_NONE) {
+      joy = clamp100(joy + 15);
+      addBond(2);
+      heartUntil = millis() + HEART_MS;
+    }
+  } else if (kind == 1) {
+    // Gourmet Berry Treat: +30 FOOD, +5 JOY, 0 weight gain
+    if (!isEgg() && ceremony == CER_NONE) {
+      fullness = clamp100(fullness + 30);
+      joy = clamp100(joy + 5);
+      heartUntil = millis() + HEART_MS;
+    }
+  } else if (kind == 2 && ballType < BALL_COUNT) {
+    ballAddedOut = addBalls(ballType, 1, true);
+  }
+  save();
+}
+
+void Pet::applyIncomingCheer() {
+  if (isEgg() || ceremony != CER_NONE) return;
+  joy = clamp100(joy + 5);
+  addBond(1);
+  heartUntil = millis() + HEART_MS;
+  save();
 }
 
 uint8_t Pet::wildKoReward(int16_t foeDex, uint8_t &which, BallReward &ballsOut) {

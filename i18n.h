@@ -9,7 +9,7 @@ enum Lang : uint8_t { LANG_ES = 0, LANG_EN, LANG_FR, LANG_DE, LANG_IT, LANG_PT, 
 extern Lang gLang;  // active language (defined in i18n.cpp)
 
 // String IDs. The order must match the STRINGS table in i18n.cpp.
-enum StrId : uint8_t {
+enum StrId : uint16_t {
   // creature status (statusMsg)
   S_EVOLVING, S_EATING, S_LIKES, S_HUNGRY, S_NEEDS_BATH,
   S_EXHAUSTED, S_SAD, S_CHUBBY, S_IS_SHINY,
@@ -158,6 +158,12 @@ enum StrId : uint8_t {
   S_WIFI_SCAN_AP, S_WIFI_OPEN_URL, S_WIFI_JOINED, S_WIFI_SAVED,
   S_OTA_AUTO, S_OTA_CHECK, S_OTA_UPTODATE, S_OTA_LOWBAT, S_OTA_ERR,
   S_OTA_UPDATING, S_OTA_NOOFF,
+  // Private-Group Community (Friends, Weekend Raid, Playdates, Care, Postcards, Trades)
+  S_FRIENDS, S_SYNC_NOW, S_SYNCING, S_SYNC_OFF,
+  S_RAID_TITLE, S_RAID_PICK, S_RAID_CLAIM, S_RAID_HEAL_FMT, S_RAID_OFF, S_RAID_WINS_FMT,
+  S_TRADES, S_POSTCARDS, S_CHEER, S_TREAT, S_GIFT_BALL,
+  S_SEND_CHEERS, S_CHEERED, S_NEW_TRADE, S_ACCEPT, S_DECLINE, S_TRADE_LOCK,
+  S_OT_FMT, S_PLAYDATE_FMT, S_GOLDEN_EGG,
   STR_COUNT
 };
 

@@ -31,9 +31,9 @@ static int bad=0;
 static void ck(bool ok,const char*w){printf("%s  %s\n",ok?"PASS":"FAIL",w); if(!ok)bad++;}
 static bool on(const char *scr){ return !strcmp(SCREEN_NAME[uiCurrentScreen()], scr); }
 
-// geometry, as in the sketch: menu rows MENU_Y 75 + 16 + i*(44+6), jukebox
-// rows 100 + i*56, 48 high. The jukebox is menu row 3 (after battery, explore, dex).
-static const int MENU_JUKE_Y = 75 + 16 + 3 * 50 + 22;
+// geometry, as in the sketch: menu rows MENU_Y 66 + 14 + i*(39+5), jukebox
+// rows 100 + i*56, 48 high. The jukebox is menu row 4 (after battery, explore, friends, dex).
+static const int MENU_JUKE_Y = 66 + 14 + 4 * 44 + 19;
 static int rowY(int i){ return 100 + i * 56 + 24; }
 
 // one minute awake, with the needs pinned so the drain is the same every time

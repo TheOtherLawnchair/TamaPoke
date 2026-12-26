@@ -1,4 +1,5 @@
 #include "ota.h"
+#include "social.h"
 #include "rtcbat.h"
 #include <Arduino.h>
 #include <Preferences.h>
@@ -221,7 +222,19 @@ static void handlePortalRoot() {
        "<input id='p' name='pass' type='password' maxlength='64' autocomplete='current-password'>"
        "<label class='chk'><input type='checkbox' onclick=\"document.getElementById('p').type=this.checked?'text':'password'\"> Show password</label>"
        "<label class='chk'><input type='checkbox' name='auto' value='1' checked> Auto-update at 3:00 AM (when USB or &ge;25% battery)</label>"
-       "<button class='btn' type='submit'>Save Wi-Fi</button></form>"
+       "<hr style='border:0;border-top:1px solid #e2dcc6;margin:16px 0'>"
+       "<p style='margin:0 0 8px'><b>Private Group Relay (optional)</b></p>"
+       "<label for='tn'>Trainer Name</label>"
+       "<input id='tn' name='tname' type='text' maxlength='11' placeholder='e.g. SEAN'>"
+       "<label for='su'>Server URL</label>"
+       "<input id='su' name='srv' type='text' maxlength='95' placeholder='https://tamapoke.example.com' value='";
+  h += htmlEscape(gSocialCfg.serverUrl);
+  h += "'><label for='gc'>Group Code</label>"
+       "<input id='gc' name='grp' type='text' maxlength='16' placeholder='e.g. BROS' value='";
+  h += htmlEscape(gSocialCfg.groupCode);
+  h += "'><label for='gp'>Group Passcode</label>"
+       "<input id='gp' name='gpw' type='password' maxlength='32' placeholder='leave blank to keep'>"
+       "<button class='btn' type='submit'>Save Settings</button></form>"
        "<p class='note'>ESP32-S3 supports 2.4 GHz Wi-Fi only.</p>"
        "</div><script>function pick(n){var e=document.getElementById('s');e.value=n;document.getElementById('p').focus();}</script>"
        "</body></html>";
@@ -240,6 +253,20 @@ static void handlePortalSave() {
     return;
   }
   otaSaveWifi(ssid.c_str(), pass.c_str(), autoOn);
+  String tname = gWeb->arg("tname"); tname.trim();
+  if (tname.length() > 0) {
+    strncpy(gSocialCfg.pendingPortalTrainer, tname.c_str(), sizeof(gSocialCfg.pendingPortalTrainer) - 1);
+    gSocialCfg.pendingPortalTrainer[sizeof(gSocialCfg.pendingPortalTrainer) - 1] = 0;
+  }
+  String srv = gWeb->arg("srv"); srv.trim();
+  String grp = gWeb->arg("grp"); grp.trim();
+  String gpw = gWeb->arg("gpw");
+  if (srv.length() > 0 && grp.length() > 0) {
+    const char *usePw = gpw.length() > 0 ? gpw.c_str() : gSocialCfg.groupPass;
+    socialSaveConfig(srv.c_str(), grp.c_str(), usePw);
+  } else if (srv.length() == 0 && grp.length() == 0 && gWeb->hasArg("srv")) {
+    socialClearConfig();
+  }
   gWeb->send(200, "text/html",
     "<!DOCTYPE html><html><head><meta charset='utf-8'>"
     "<meta name='viewport' content='width=device-width,initial-scale=1'>"

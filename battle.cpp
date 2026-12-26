@@ -33,6 +33,29 @@ void combatantFromParty(Combatant &c, const PartyMon &m) {
   snprintf(c.name, sizeof(c.name), "%s", nm);
 }
 
+void combatantForRaidBoss(Combatant &c, int16_t bossDex, uint16_t curHp, uint16_t maxHp) {
+  if (bossDex < 1 || bossDex > DEX_COUNT) bossDex = 150;
+  // Locked Level 73 Boss: IVs = 22 across all stats, training = 38 (vit +10),
+  // 4 strongest STAB/coverage moves from the species' real learnset.
+  // Uses a scratch Pet (opened == false) so NVS is never touched.
+  Pet tmp;
+  tmp.speciesId = bossDex;
+  tmp.ageMinutes = 72UL * MINUTES_PER_LEVEL;  // Lv 73
+  tmp.ivAtk = tmp.ivDef = tmp.ivSpe = tmp.ivHp = 22;
+  tmp.trAtk = tmp.trDef = tmp.trSpe = 38;
+  tmp.shiny = false;
+  tmp.relearnFromLevel();
+  uint16_t stdHp = tmp.vitStat();
+  uint16_t hpMax = maxHp > 0 ? maxHp : stdHp;
+  uint16_t hpCur = curHp > hpMax ? hpMax : curHp;
+  fill(c, bossDex, 73, hpMax, tmp.atkStat(), tmp.defStat(),
+       tmp.spaStat(), tmp.spdStat(), tmp.speStat());
+  c.hp = hpCur;
+  for (int i = 0; i < MOVE_SLOTS; i++) c.moves[i] = tmp.moves[i];
+  c.shiny = false;
+  snprintf(c.name, sizeof(c.name), "%s", DEX_TBL[bossDex].name);
+}
+
 // ---------- stat stages ----------
 
 // The series' own table, as a fraction so it stays integer: +1 is 3/2, -1 is

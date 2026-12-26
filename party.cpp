@@ -12,6 +12,9 @@ void Party::begin() {
   // is missing, so without this a reload after a wipe would keep showing the
   // old party out of RAM.
   for (auto &s : slots) s = PartyMon();
+  memset(slotOt, 0, sizeof(slotOt));
+  memset(boxOt, 0, sizeof(boxOt));
+  memset(boxLocked, 0, sizeof(boxLocked));
   prefs.begin("tamapoke", false);
   // The blob is raw structs, so growing PartyMon (moves[] was appended in v1.9)
   // changes its stride. Reading an older, shorter blob straight into the new
@@ -83,14 +86,71 @@ void Party::begin() {
     if (s.dex < 1 || s.dex > DEX_COUNT) s.dex = 0;
     s.nick[sizeof(s.nick) - 1] = 0;
   }
+  // Additive OT and trade-lock blobs: absent on older saves, which leaves
+  // every OT empty and every box slot unlocked.
+  if (prefs.getBytesLength("party_ot") == sizeof(slotOt)) {
+    prefs.getBytes("party_ot", slotOt, sizeof(slotOt));
+  }
+  if (prefs.getBytesLength("box_ot") == sizeof(boxOt)) {
+    prefs.getBytes("box_ot", boxOt, sizeof(boxOt));
+  }
+  if (prefs.getBytesLength("box_lck") == sizeof(boxLocked)) {
+    prefs.getBytes("box_lck", boxLocked, sizeof(boxLocked));
+  }
+  for (int i = 0; i < PARTY_SLOTS; i++) {
+    slotOt[i][OT_NAME_LEN - 1] = 0;
+    if (slots[i].empty()) slotOt[i][0] = 0;
+  }
+  for (int i = 0; i < BOX_SLOTS; i++) {
+    boxOt[i][OT_NAME_LEN - 1] = 0;
+    if (box[i].empty()) {
+      boxOt[i][0] = 0;
+      boxLocked[i >> 3] &= ~(uint8_t)(1u << (i & 7));
+    }
+  }
+}
+
+static void copyOtStr(char dst[OT_NAME_LEN], const char *src) {
+  if (!src || !src[0]) { dst[0] = 0; return; }
+  strncpy(dst, src, OT_NAME_LEN - 1);
+  dst[OT_NAME_LEN - 1] = 0;
+}
+
+void Party::setSlotOt(uint8_t i, const char *ot) {
+  if (i >= PARTY_SLOTS) return;
+  copyOtStr(slotOt[i], ot);
+  save();
+}
+
+void Party::setBoxOt(uint8_t i, const char *ot) {
+  if (i >= BOX_SLOTS) return;
+  copyOtStr(boxOt[i], ot);
+  boxSave();
+}
+
+void Party::boxSetLocked(uint8_t i, bool locked) {
+  if (i >= BOX_SLOTS) return;
+  if (locked && !box[i].empty()) boxLocked[i >> 3] |= (uint8_t)(1u << (i & 7));
+  else boxLocked[i >> 3] &= ~(uint8_t)(1u << (i & 7));
+  boxSave();
+}
+
+uint8_t Party::boxLockedCount() const {
+  uint8_t n = 0;
+  for (uint8_t i = 0; i < BOX_SLOTS; i++)
+    if (!box[i].empty() && boxIsLocked(i)) n++;
+  return n;
 }
 
 void Party::save() {
   prefs.putBytes("party", slots, sizeof(slots));
+  prefs.putBytes("party_ot", slotOt, sizeof(slotOt));
 }
 
 void Party::boxSave() {
   prefs.putBytes("box", box, sizeof(box));
+  prefs.putBytes("box_ot", boxOt, sizeof(boxOt));
+  prefs.putBytes("box_lck", boxLocked, sizeof(boxLocked));
 }
 
 uint8_t Party::boxCount() const {
@@ -106,23 +166,30 @@ int Party::boxFirstFree() const {
   return -1;
 }
 
-bool Party::boxAdd(const PartyMon &m) {
+bool Party::boxAdd(const PartyMon &m, const char *ot) {
   int i = boxFirstFree();
   if (i < 0) return false;
   box[i] = m;
+  copyOtStr(boxOt[i], ot);
+  boxLocked[i >> 3] &= ~(uint8_t)(1u << (i & 7));
   boxSave();
   return true;
 }
 
-void Party::boxReplaceAt(uint8_t i, const PartyMon &m) {
+void Party::boxReplaceAt(uint8_t i, const PartyMon &m, const char *ot) {
   if (i >= BOX_SLOTS) return;
   box[i] = m;
+  copyOtStr(boxOt[i], ot);
+  boxLocked[i >> 3] &= ~(uint8_t)(1u << (i & 7));
   boxSave();
 }
 
 void Party::boxReleaseAt(uint8_t i) {
   if (i >= BOX_SLOTS) return;
+  if (boxIsLocked(i)) return;
   box[i] = PartyMon();
+  boxOt[i][0] = 0;
+  boxLocked[i >> 3] &= ~(uint8_t)(1u << (i & 7));
   boxSave();
 }
 
@@ -133,7 +200,13 @@ void Party::boxCompact(bool persist) {
     if (box[src].empty()) continue;
     if (src != dst) {
       box[dst] = box[src];
+      memcpy(boxOt[dst], boxOt[src], OT_NAME_LEN);
+      bool lck = boxIsLocked((uint8_t)src);
+      if (lck) boxLocked[dst >> 3] |= (uint8_t)(1u << (dst & 7));
+      else boxLocked[dst >> 3] &= ~(uint8_t)(1u << (dst & 7));
       box[src] = PartyMon();
+      boxOt[src][0] = 0;
+      boxLocked[src >> 3] &= ~(uint8_t)(1u << (src & 7));
       moved = true;
     }
     dst++;
@@ -143,15 +216,20 @@ void Party::boxCompact(bool persist) {
 
 bool Party::hasWildUntrainedInBox() const {
   for (int i = 0; i < BOX_SLOTS; i++)
-    if (box[i].isWildUntrained()) return true;
+    if (box[i].isWildUntrained() && !boxIsLocked((uint8_t)i)) return true;
   return false;
 }
 
 void Party::swapPartyBox(uint8_t partyIdx, uint8_t boxIdx) {
   if (partyIdx >= PARTY_SLOTS || boxIdx >= BOX_SLOTS) return;
+  if (boxIsLocked(boxIdx)) return;  // locked in Outbox trade
   PartyMon t = slots[partyIdx];
   slots[partyIdx] = box[boxIdx];
   box[boxIdx] = t;
+  char otTmp[OT_NAME_LEN];
+  memcpy(otTmp, slotOt[partyIdx], OT_NAME_LEN);
+  memcpy(slotOt[partyIdx], boxOt[boxIdx], OT_NAME_LEN);
+  memcpy(boxOt[boxIdx], otTmp, OT_NAME_LEN);
   save();
   boxSave();
 }
@@ -169,23 +247,26 @@ int Party::firstFree() const {
   return -1;
 }
 
-bool Party::add(const PartyMon &m) {
+bool Party::add(const PartyMon &m, const char *ot) {
   int i = firstFree();
   if (i < 0) return false;
   slots[i] = m;
+  copyOtStr(slotOt[i], ot);
   save();
   return true;
 }
 
-void Party::replaceAt(uint8_t i, const PartyMon &m) {
+void Party::replaceAt(uint8_t i, const PartyMon &m, const char *ot) {
   if (i >= PARTY_SLOTS) return;
   slots[i] = m;
+  copyOtStr(slotOt[i], ot);
   save();
 }
 
 void Party::releaseAt(uint8_t i) {
   if (i >= PARTY_SLOTS) return;
   slots[i] = PartyMon();
+  slotOt[i][0] = 0;
   save();
 }
 

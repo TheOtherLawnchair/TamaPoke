@@ -3,7 +3,7 @@
 [![Flash in browser](https://img.shields.io/badge/flash-in%20browser-FF6B00?logo=googlechrome&logoColor=white)](https://theotherlawnchair.github.io/TamaPoke/web/)
 [![MakerWorld](https://img.shields.io/badge/MakerWorld-3D%20case-00AE42?logo=bambulab&logoColor=white)](https://makerworld.com/es/models/2937822-tamapoke-a-pokemon-pokeball-tamagotchi)
 ![Board](https://img.shields.io/badge/board-ESP32--S3%20round%20AMOLED-E7352C?logo=espressif&logoColor=white)
-![Firmware](https://img.shields.io/badge/firmware-v4.0-8A2BE2)
+![Firmware](https://img.shields.io/badge/firmware-v4.1-8A2BE2)
 ![Code](https://img.shields.io/badge/code-MIT-blue)
 ![Languages](https://img.shields.io/badge/languages-8-FFCB05)
 [![Stars](https://img.shields.io/github/stars/TheOtherLawnchair/TamaPoke?style=flat&logo=github&color=yellow)](https://github.com/TheOtherLawnchair/TamaPoke/stargazers)
@@ -58,8 +58,13 @@ Compared to upstream [`crenberries428/TamaPoke`](https://github.com/crenberries4
   - **Explore (Field Trip) Mode:** Open **Explore** from the hamburger menu to travel to any biome (`-10 ENE`; **Return Home** is free). A **3-tier dual-type habitat affinity matrix** (Native / Neutral / Hostile / Graveyard Spooked) governs stat drain, Restless Sleep, overnight auto-return Home, and **3-strike retreats** whenever a stat hits `≤ 10` away from home.
   - **Wild Battles, Catching & Box-to-Active Raising:** Tapping an active wild Pokémon starts a turn-based wild battle (`-10 ENE`, or `-15 ENE` in Hostile biomes) with a **`BALL`** action opening a Poké / Great / Ultra / Master Ball picker, animated throw arc, 1–3 shake wobbles, and latched capture ball. KO wins award `+1–2` stat training + a guaranteed `+1 Poké Ball` (plus a 15% chance for `+1 Great Ball` on Rare wild KOs). Caught wild Pokémon are stored in the **Box** at Level 1 with `0` training and fresh standard IVs (`8–31`, shiny floor `20`), and can be chosen via **`RAISE FROM BOX`** whenever a new egg waits (while retired pets remain strictly frozen).
   - **Rebalanced Poké Ball Economy & Visual Reward Badges:** Existing and new saves start with **5 Poké Balls** and earn balls across daily first care (`+4`), guaranteed wild KOs, 3-hour wellbeing Pickup, daily minigame variety & `+18` cap runs, Gyms, Elite Four/Champions, per-pet medals, evolutions, proper Farewells, streak milestones, and every 50 Pokédex registrations — with context-aware inline badges on result screens and floating home-screen reward pills. See [Wild Encounters, Biome Exploration & Poké Balls](#wild-encounters-biome-exploration--poké-balls) below for the exact numbers.
+- **Private-Group Async Community System (`/server` + Firmware `v4.1`):**
+  - Self-hostable **Docker Compose + FastAPI + SQLite (WAL)** relay in [`server/`](server/README.md) with PBKDF2-hashed private group passcodes, strict `groupCode` isolation, idempotent `POST /sync`, and Dockge + Cloudflare Tunnel instructions. When unconfigured, all social features stay completely dormant with zero Wi-Fi wakeups.
+  - **Battery-Optimized Burst Sync:** Wi-Fi stays **OFF** during normal gameplay. Sync runs asynchronously on Core 0 in brief bursts (on wake with a 60-min cooldown, every 30 min while USB charging, on manual **Sync Now**, and immediately after a Raid attempt or Trade confirmation), skipping auto-sync below 15% battery unplugged with a 5-second timeout, exponential fast-fail backoff, and NVS offline event queueing. Configure both Wi-Fi and Group Relay together via the phone QR portal (**Settings → Wi-Fi → SETUP WI-FI**) or over serial (`GROUP <url> <code> <pass>`).
+  - **Weekend Co-Op Raid Bosses:** Fixed weekend window (Fri 5:00 PM ET – Sun 11:59 PM PT) rolling 1 of 53 Gen 1–3 bosses (~70% Final Forms, ~30% Legendaries/Mythicals; Snorlax/Slaking/Blissey excluded; 12-week no-repeat). Locked **Lv 73** boss (IV 22, training 38) with shared group HP (`round(4.5 × stdLv73Hp × activeMembers)`), 2 attempts per weekend with a 24h heal cooldown, unified 1–3 Pokémon squad picker (Active Pet → Party → Box sorted by Lv desc), atomic delta damage, single color-coded home-screen Raid Icon next to the Level line (Crimson = ready, Gray = healing, Gold = claim reward), and stacked **Raid Blessing / Golden Egg** victory rewards (`+3 Ultra Balls`, `+1 Raid Victories`, guaranteed 31 IV, and Runaway Curse neutralization).
+  - **Cross-Country Playdates, Care Packages, Curated Postcards & 2-Way Mailbox Trading:** Visiting brothers' Pokémon appear for 10 min on wake (strict 11-min clear runway before `nextSpawnEpoch` without shifting wild timers, `+10 JOY / +1 Bond / +1 Poké Ball`), 1 Care Package per brother/day (**Cheer**, **Treat**, or **Gift a Ball** from your bag), curated Milestone Postcards (**Shiny**, **Final-Form Evolution**, **Raid Victory**, 72h expiry + one-tap **Send Cheers**), and **2-Way Mailbox Trading** for any Box Pokémon (locked Outbox, Link Cable swap animation, 7-day auto-expiry, and permanent **`OT` tags** preserved across raising, evolutions, and Party retirement).
 - **Browser Web Installer & Built-in Assets:**
-  - Live one-click browser installer at **[`https://theotherlawnchair.github.io/TamaPoke/web/`](https://theotherlawnchair.github.io/TamaPoke/web/)** (flashes our `v4.0` firmware without erasing existing saves, and uploads any of the 7 PMD SpriteCollab region sprite packs to the microSD over Web Serial).
+  - Live one-click browser installer at **[`https://theotherlawnchair.github.io/TamaPoke/web/`](https://theotherlawnchair.github.io/TamaPoke/web/)** (flashes our `v4.1` firmware without erasing existing saves, and uploads any of the 7 PMD SpriteCollab region sprite packs to the microSD over Web Serial).
   - **What's built into the firmware vs. microSD:** Game Boy chiptune music (`music.h` + `gbsynth.cpp`), Pokémon cries (`cries.h`), all 7 animated biome backgrounds (`drawScene`), battle backgrounds (`backs.h`), gym badges (`badges.h`), trainer avatars (`avatars.h`), and fonts (`uifont.h`, `cjkfont.h`) are **all compiled directly into the firmware**. Only the animated PMD SpriteCollab Pokémon sprites (`web/sprites-*.pak`, unmodified TPK2 format) are loaded onto the microSD card.
 
 ## Screens
@@ -523,6 +528,45 @@ stat past what its IV allows. Banked members are frozen at what they were banked
 with, and battling already costs the live pet energy — that, not a cooldown, is
 what rate-limits rematching. A fully trained creature is told so.
 
+## Private-Group Async Community System (`/server`)
+
+TamaPoke `v4.1` adds an optional, strictly private async community layer designed for small groups of friends or siblings across different cities — with zero central servers, zero rescue pings, and zero idle Wi-Fi battery drain.
+
+### Battery-Optimized Burst Sync
+- **Offline by default:** If no Relay Server URL and Group Code are set, Wi-Fi never wakes and the game plays 100% offline.
+- **Core 0 non-blocking sync:** When configured (via the phone QR portal in **Settings → Wi-Fi → SETUP WI-FI** or serial `GROUP <url> <code> <pass>`), Wi-Fi stays OFF during gameplay and only wakes briefly on Core 0:
+  - **Wake-triggered:** once per **60 minutes** on battery (skipped automatically below **15%** battery when unplugged).
+  - **USB charging:** automatically every **30 minutes** while plugged in.
+  - **Manual / Immediate:** tapping **SYNC** in **Menu → Friends**, or immediately after completing a Raid attempt or confirming a Trade.
+- **Fast-fail & offline queue:** Tight 5-second Wi-Fi/HTTP timeout with exponential backoff (60s → 900s) and an NVS-persisted idempotent event queue so actions taken offline flush cleanly on the next sync.
+
+### Weekend Co-Op Raid Boss & Golden Egg Odds
+- **Window:** Friday 5:00 PM ET (`22:00 UTC`) through Sunday 11:59 PM PT (`Mon 07:59 UTC`).
+- **Boss Pool & Scaling:** 53 Gen 1–3 bosses (~70% Final Forms, ~30% Legendaries/Mythicals; Snorlax/Slaking/Blissey excluded; 12-week no-repeat). Boss stats are locked to **Lv 73** (IV 22, training 38) with shared group HP `round(4.5 × standardLv73Hp × max(1, activeMembers))`. Each member gets **2 attempts** (Attempt 2 unlocks 24h after Attempt 1) using 1–3 Pokémon picked from Active Pet → Banked Party → Box (sorted by level descending).
+- **Home Indicator:** One consistent Raid icon next to the centered Level line: **Crimson** (attempt ready), **Muted Gray** (24h heal cooldown), **Gold** (boss defeated, reward unclaimed), hidden otherwise.
+- **Victory Rewards & Egg Odds:** Every participant with `> 0` damage claims **+3 Ultra Balls**, **+1 Raid Victories** on the Trainer Card, and a banked **Raid Blessing** (max 1 charge) that stacks with Lv 73 Farewell:
+
+| Egg State | Legendary (`≥25` dex) | Rare | Common | Base Shiny | IV Bonus |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **Normal** | `3.0%` | `27.0%` | `70.0%` | `1/48` | Standard |
+| **Raid Blessed Alone** | `7.5%` | `35.0%` | `57.5%` | `1/36` | **+1 guaranteed 31 IV** |
+| **Farewell Blessed (Lv 73)** | `10.0%` | `45.0%` | `45.0%` | `1/24` | Standard |
+| **Golden Egg (Farewell + Raid)** | `15.0%` | `60.0%` | `25.0%` | `1/16` | **+1 guaranteed 31 IV** |
+
+*(Hard `1/8` shiny floor after Streak/Bond modifiers. If an egg was Cursed by a Runaway, a banked Raid Blessing is consumed to neutralize the curse back to a Normal egg.)*
+
+### Playdates, Care Packages, Postcards & 2-Way Mailbox Trading
+- **Cross-Country Playdates:** Up to 1–2 visits/day rotating across brothers, held until wake and displayed for 10 min using their real PMD sprite (falling back to their banked Party if they are on an egg or missing a local SD pack). Strictly enforces an **11-minute clear runway** before `nextSpawnEpoch` so wild spawns are never delayed or displaced. Tap to play (`+10 JOY`, `+1 Bond`, `+1 Poké Ball`, once/day/brother).
+- **Care Packages (1/brother/day):** Send a free **Cheer** (`+15 JOY`, `+2 Bond`), free **Treat** (`+30 FOOD`, `+5 JOY`, `0` weight), or **Gift a Ball** deducted from your own bag (Poké / Great / Ultra / Master).
+- **Milestone Postcards (72h expiry):** Curated broadcasts only on **Shiny hatch/catch**, **Final-Form Evolution**, and **Raid Victory**, with one-tap **Send Cheers** (`+5 JOY`, `+1 Bond`).
+- **2-Way Mailbox Trading & Permanent `OT` Tags:** Trade any Box Pokémon (including Starters, Babies, Legendaries, Shinies, untrained Lv 1 wild catches, and retired aces) with Outbox locking, inspect-before-accept, Link Cable animation, and 7-day auto-expiry. Traded Pokémon carry a permanent **`OT: <Name>`** tag preserved across Box → Active raising → Evolutions → Party retirement.
+
+### Self-Hosting the Relay Server
+See **[`server/README.md`](server/README.md)** for full Docker Compose, **Dockge**, and **Cloudflare Tunnel** setup instructions:
+```bash
+cd server && docker compose up -d --build
+```
+
 ## Hardware
 
 - Board: [ESP32-S3-Touch-AMOLED-1.75](https://www.waveshare.com/wiki/ESP32-S3-Touch-AMOLED-1.75)
@@ -867,6 +911,7 @@ It is not saved; a reboot goes back to the species' own biome.
   `sprites.py` (workshop), `pack_pmd.py` / `make_thumbs.py`
   (packers), `pack_bundle.py` (web bundle), `send_sd.py` (SD upload), `touch_log.py`
 - `tools/emu/` — desktop emulator (real firmware + stubbed hardware, SDL)
+- `server/` — self-hostable Docker Compose + FastAPI + SQLite private-group community relay
 - `tools/sdcard/mons/` — the generated .bin files (animated, shiny, PMD, thumbnails)
 - `web/` — the browser installer (ESP Web Tools + Web Serial sprite loader)
 
@@ -883,7 +928,7 @@ runaway-ready state) · `WIPE` (factory reset → new game) · `BEEP` (audio tes
 `MISS <n>` (set care mistakes; 0 forgives the evolution delay) · `EVOPEN <n>` (set/clear the inherited early-retire evolution delay) · `TR <atk> <def> <spd>` (set training, clamped to the IV ceiling) · `EGGSET <dex>` (change the species in the waiting egg without hatching it) ·
 `MUSIC` / `MUSIC <n>` / `MUSIC OFF` (list, loop or stop a tune) · `TUNES` / `TUNES ALL`
 (the jukebox's unlocks; ALL unlocks every song) ·
-`BIOME <0-6>` (force a scenery biome) · `WILD` / `WILD <dex> [shiny]` (immediately spawn a wild encounter) · `WILDINFO` (inspect spawn timer, biome, affinity, retreats, enabled regions & ball counts) · `EXPLORE <0-6>` / `HOME` (travel to a biome or return home) · `BALLS <poke> <great> <ultra> <master>` (set Poké Ball inventory) · `TIME <epoch>` / `RTCSET <epoch>` · `HEALTH` (uptime + heap for the soak test) ·
+`BIOME <0-6>` (force a scenery biome) · `WILD` / `WILD <dex> [shiny]` (immediately spawn a wild encounter) · `WILDINFO` (inspect spawn timer, biome, affinity, retreats, enabled regions & ball counts) · `EXPLORE <0-6>` / `HOME` (travel to a biome or return home) · `BALLS <poke> <great> <ultra> <master>` (set Poké Ball inventory) · `GROUP <url> <code> <pass>` / `GROUP CLEAR` (configure private community relay) · `SYNC` (trigger immediate burst sync) · `RAIDINFO` (inspect weekend raid & blessing state) · `SIMPLAYDATE [dex] [shiny] [trainer]` · `SIMPOSTCARD [kind] [dex] [shiny] [from]` · `TIME <epoch>` / `RTCSET <epoch>` · `HEALTH` (uptime + heap for the soak test) ·
 `LS` / `PUT` (SD files).
 
 To test fast: lower `PET_TICK_MS`, `MINUTES_PER_LEVEL` and `FAREWELL_AGE_MIN` in `pet.h`.

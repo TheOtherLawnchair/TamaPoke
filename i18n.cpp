@@ -61,7 +61,12 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "WI-FI / OTA", "CONFIG WI-FI", "Sin red", "Solo Wi-Fi 2.4 GHz",
     "1. ESCANEA RED", "2. SI NO ABRE, ESCANEA", "Movil conectado!", "Wi-Fi guardado!",
     "AUTO-OTA (3 AM)", "COMPROBAR", "Al dia", "Bateria baja / USB", "Error de red",
-    "ACTUALIZANDO", "No apagar", },
+    "ACTUALIZANDO", "No apagar",
+    "AMIGOS", "SINCRONIZAR", "Sincronizando...", "Configura Grupo en Wi-Fi",
+    "INCURSION", "ELEGIR 1-3 Y LUCHAR", "COBRAR PREMIO", "CURANDO: %uh %um", "Sin incursion activa", "RAIDS %u",
+    "CAMBIOS", "POSTALES", "ANIMAR", "PREMIO", "REGALAR BALL",
+    "ANIMAR", "ANIMADO", "NUEVO CAMBIO", "ACEPTAR", "RECHAZAR", "EN CAMBIO",
+    "EO: %s", "%s de %s vino a jugar!", "Huevo Dorado!", },
   // ---------------- EN ----------------
   {
     "Evolving!", "Yum yum!", "It likes it!", "It's hungry!", "Needs a bath!",
@@ -117,7 +122,12 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "WI-FI / OTA", "SETUP WI-FI", "Not set", "2.4 GHz Wi-Fi only",
     "1. SCAN TO JOIN", "2. SCAN IF NO POPUP", "Phone connected!", "Wi-Fi saved!",
     "AUTO-OTA (3 AM)", "CHECK NOW", "Up to date", "Low battery / plug USB", "Check failed",
-    "UPDATING", "Do not turn off", },
+    "UPDATING", "Do not turn off",
+    "FRIENDS", "SYNC NOW", "Syncing...", "Set Group in Wi-Fi Setup",
+    "WEEKEND RAID", "PICK 1-3 & FIGHT", "CLAIM REWARD", "HEALING: %uh %um", "No active raid", "RAIDS %u",
+    "TRADES", "POSTCARDS", "CHEER", "TREAT", "GIFT BALL",
+    "SEND CHEERS", "CHEERED", "NEW TRADE", "ACCEPT", "DECLINE", "IN TRADE",
+    "OT: %s", "%s's %s came to play!", "Golden Egg!", },
   // ---------------- FR ----------------
   {
     "Il evolue!", "Miam miam!", "Il aime ca!", "Il a faim!", "Besoin d'un bain!",
@@ -172,7 +182,12 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "WI-FI / OTA", "CONFIG WI-FI", "Aucun reseau", "Wi-Fi 2.4 GHz seul.",
     "1. SCANNE RESEAU", "2. SCANNE SI BESOIN", "Tel. connecte!", "Wi-Fi sauve!",
     "AUTO-OTA (3H)", "VERIFIER", "A jour", "Batterie faible / USB", "Echec reseau",
-    "MISE A JOUR", "Ne pas eteindre", },
+    "MISE A JOUR", "Ne pas eteindre",
+    "AMIS", "SYNC", "Sync...", "Regle Groupe dans Wi-Fi",
+    "RAID WEEKEND", "CHOISIR 1-3 & LUTTER", "RECLAMER", "SOIN: %uh %um", "Aucun raid actif", "RAIDS %u",
+    "ECHANGES", "CARTES", "ENCOURAGER", "FRIANDISE", "OFFRIR BALL",
+    "BRAVO", "APPLAUDI", "NOUV. ECHANGE", "ACCEPTER", "REFUSER", "EN ECHANGE",
+    "DO: %s", "%s de %s vient jouer!", "Oeuf Dore!", },
   // ---------------- DE ----------------
   {
     "Entwickelt sich!", "Mampf mampf!", "Gefaellt ihm!", "Hat Hunger!", "Braucht ein Bad!",
@@ -227,7 +242,12 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "WI-FI / OTA", "WLAN SETUP", "Nicht gesetzt", "Nur 2.4 GHz WLAN",
     "1. SCANNEN", "2. FALLS KEIN POPUP", "Handy verbunden!", "WLAN gespeichert!",
     "AUTO-OTA (3 UHR)", "PRUFEN", "Aktuell", "Akku schwach / USB", "Fehler",
-    "UPDATE LAUFT", "Nicht ausschalten", },
+    "UPDATE LAUFT", "Nicht ausschalten",
+    "FREUNDE", "SYNC JETZT", "Sync...", "Gruppe im WLAN-Setup",
+    "WOCHENEND-RAID", "1-3 WAHLEN & KAMPF", "BELOHNUNG", "HEILT: %uh %um", "Kein Raid aktiv", "RAIDS %u",
+    "TAUSCH", "POSTKARTEN", "ANFEUERN", "LECKERLI", "BALL SCHENKEN",
+    "JUBELN", "GEJUBELT", "NEUER TAUSCH", "ANNEHMEN", "ABLEHNEN", "IM TAUSCH",
+    "OT: %s", "%s von %s spielt mit!", "Goldenes Ei!", },
   // ---------------- IT ----------------
   {
     "Si evolve!", "Gnam gnam!", "Gli piace!", "Ha fame!", "Vuole un bagno!",
@@ -282,7 +302,12 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "WI-FI / OTA", "CONFIG WI-FI", "Nessuna rete", "Solo Wi-Fi 2.4 GHz",
     "1. SCANSIONA", "2. SE NON APRE, SCANSIONA", "Telefono connesso!", "Wi-Fi salvato!",
     "AUTO-OTA (3:00)", "CONTROLLA", "Aggiornato", "Batteria bassa / USB", "Errore rete",
-    "AGGIORNAMENTO", "Non spegnere", },
+    "AGGIORNAMENTO", "Non spegnere",
+    "AMICI", "SINCRONIZZA", "Sync...", "Imposta Gruppo in Wi-Fi",
+    "RAID WEEKEND", "SCEGLI 1-3 E LOTTA", "RISCATTA", "CURA: %uh %um", "Nessun raid attivo", "RAID %u",
+    "SCAMBI", "CARTOLINE", "TIFA", "GOLOSITA", "REGALA BALL",
+    "APPLAUDI", "APPLAUDITO", "NUOVO SCAMBIO", "ACCETTA", "RIFIUTA", "IN SCAMBIO",
+    "AO: %s", "%s di %s gioca qui!", "Uovo d'Oro!", },
   // ---------------- PT ----------------
   {
     "Evoluindo!", "Nham nham!", "Ele gosta!", "Esta com fome!", "Precisa de banho!",
@@ -337,7 +362,12 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "WI-FI / OTA", "CONFIG WI-FI", "Sem rede", "Apenas Wi-Fi 2.4 GHz",
     "1. ESCANEIE REDE", "2. SE NAO ABRIR, ESCANEIE", "Celular conectado!", "Wi-Fi salvo!",
     "AUTO-OTA (3H)", "VERIFICAR", "Atualizado", "Bateria baixa / USB", "Erro de rede",
-    "ATUALIZANDO", "Nao desligue", },
+    "ATUALIZANDO", "Nao desligue",
+    "AMIGOS", "SINCRONIZAR", "Sincronizando...", "Config Grupo no Wi-Fi",
+    "RAID SEMANAL", "ESCOLHER 1-3 E LUTAR", "RESGATAR", "CURA: %uh %um", "Sem raid ativa", "RAIDS %u",
+    "TROCAS", "POSTAIS", "TORCER", "PETISCO", "DAR BOLA",
+    "APLAUDIR", "APLAUDIDO", "NOVA TROCA", "ACEITAR", "RECUSAR", "EM TROCA",
+    "TO: %s", "%s de %s veio brincar!", "Ovo Dourado!", },
   // ---------------- ZH (simplified) ----------------
   // The only rows allowed non-ASCII: glyphs come from cjkfont.h (tools/gen_cjk.py).
   {
@@ -394,7 +424,12 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "WI-FI / OTA", "设置 Wi-Fi", "未设置", "仅支持 2.4 GHz Wi-Fi",
     "1. 扫码连接热点", "2. 未弹窗请扫此码", "手机已连接!", "Wi-Fi 已保存!",
     "凌晨3点自动更新", "立即检查", "已是最新", "电量不足 请接USB", "检查失败",
-    "正在更新", "请勿关机", },
+    "正在更新", "请勿关机",
+    "好友", "立即同步", "同步中...", "请在Wi-Fi设置群组",
+    "周末团体战", "选1-3只出战", "领取奖励", "恢复中: %u时%u分", "暂无团体战", "团体战胜 %u",
+    "交换", "明信片", "加油", "点心", "送精灵球",
+    "送出加油", "已加油", "发起交换", "接受", "拒绝", "交换中",
+    "初训家: %s", "%s的%s来玩了!", "黄金蛋!", },
   // ---------------- KO ----------------
   {
     "진화 중!", "냠냠!", "좋아해요!", "배고파요!", "목욕이 필요해요!",
@@ -450,7 +485,12 @@ static const char *const STRINGS[LANG_COUNT][STR_COUNT] = {
     "WI-FI / OTA", "WI-FI 설정", "미설정", "2.4 GHz Wi-Fi 전용",
     "1. 스캔하여 연결", "2. 창이 안뜨면 스캔", "휴대폰 연결됨!", "Wi-Fi 저장됨!",
     "새벽3시 자동업데이트", "지금 확인", "최신 버전", "배터리 부족 / USB 연결", "확인 실패",
-    "업데이트 중", "끄지 마세요", },
+    "업데이트 중", "끄지 마세요",
+    "친구", "지금 동기화", "동기화 중...", "Wi-Fi에서 그룹 설정",
+    "주말 레이드", "1-3마리 선택", "보상 받기", "회복 중: %u시간%u분", "진행 중인 레이드 없음", "레이드 승 %u",
+    "교환", "엽서", "응원", "간식", "볼 선물",
+    "응원 보내기", "응원함", "새 교환", "수락", "거절", "교환 중",
+    "어버이: %s", "%s의 %s가 놀러왔어요!", "황금 알!", },
 };
 
 // Medal names in their three lengths [language][medal].

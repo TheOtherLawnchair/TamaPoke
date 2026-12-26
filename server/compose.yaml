@@ -1,0 +1,26 @@
+services:
+  tamapoke-relay:
+    build: .
+    container_name: tamapoke-relay
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./data:/data
+    environment:
+      - TAMAPOKE_DB=/data/tamapoke.db
+      # Optional: advertise an OTA manifest URL / latest version in /sync
+      # - TAMAPOKE_OTA_VERSION=4.1
+      # Optional: set to 1 ONLY for local dev testing of Weekend Raids off-weekend
+      # - TAMAPOKE_FORCE_RAID=0
+
+  # Optional: Uncomment to expose securely over HTTPS via Cloudflare Tunnel (great for Dockge)
+  # cloudflared:
+  #   image: cloudflare/cloudflared:latest
+  #   container_name: tamapoke-cloudflared
+  #   restart: unless-stopped
+  #   command: tunnel --no-autoupdate run
+  #   environment:
+  #     - TUNNEL_TOKEN=${CLOUDFLARED_TOKEN}
+  #   depends_on:
+  #     - tamapoke-relay

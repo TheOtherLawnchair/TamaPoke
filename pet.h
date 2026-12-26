@@ -118,6 +118,19 @@ bool isWildExcludedSpecies(int16_t dex);
 bool matchesWildBiome(int16_t dex, uint8_t biome);
 float calcWildRarePct(uint8_t biome, int commonCount, int rareCount);
 
+// Exact Egg probability calculation (Normal, Raid Blessed, Farewell Blessed,
+// Golden Egg stacked, and Runaway Curse neutralization). Tenths of % (out of 1000).
+struct EggOdds {
+  int legTenths = 0;
+  int rareTenths = 0;
+  int shinyDenom = 48;
+  bool guaranteed31 = false;
+  bool isGolden = false;
+  bool isRaidBlessed = false;
+};
+EggOdds calcEggOdds(bool farewellBlessed, bool raidBlessed, bool runawayCursed,
+                    bool dexGe25, int careBonus);
+
 // the individual's medals (bitmask)
 enum : uint16_t {
   MED_LV10 = 1 << 0, MED_LV25 = 1 << 1, MED_LV50 = 1 << 2,
@@ -209,6 +222,7 @@ public:
   // either taken a party slot or been let go. Only farewell and release fill
   // it; a runaway leaves endedKind at CER_NONE and the pet is simply gone.
   PartyMon endedMon;
+  char endedOt[OT_NAME_LEN] = "";
   uint8_t endedKind = CER_NONE;
   // Pokedex bitmaps, one bit per species. Widening these is SAFE on an existing
   // save: getBytes() copies only what was stored, and the array is zeroed by its
@@ -222,6 +236,7 @@ public:
   // bond (the creature's: rises slowly with care, resets when another is born)
   uint8_t bond = 0;
   char nick[12] = "";    // nickname (empty = species name)
+  char ot[OT_NAME_LEN] = "";  // permanent Original Trainer tag from trades (empty = self)
   // medals: the individual's + running total across all raisings
   uint16_t medals = 0, totalMedals = 0;
   uint16_t newMedal = 0;   // just earned, to celebrate
@@ -294,7 +309,7 @@ public:
   // improving; ageMinutes is simply set to match its banked level, which keeps
   // level() working untouched rather than needing a second source of truth.
   bool frozen = false;
-  void reviveFrom(const PartyMon &m);
+  void reviveFrom(const PartyMon &m, const char *monOt = nullptr);
 
   // The player's own name, alongside the badges and the streak: it belongs to
   // whoever is playing, not to the creature, so newEgg() must never clear it.
@@ -635,9 +650,27 @@ public:
 
   // Catching, wild KO rewards, and Box-to-Active raising
   PartyMon makeWildCaughtMon(int16_t dex, bool isShiny);
-  bool raiseFromBox(const PartyMon &m);
+  bool raiseFromBox(const PartyMon &m, const char *monOt = nullptr);
   uint8_t wildKoReward(int16_t foeDex, uint8_t &which, BallReward &ballsOut);
   void registerWildSpecies(int16_t dex, bool isShiny);
+
+  // --- Private-Group Community: Raid Blessing, Victories, Care & Postcards ---
+  bool raidBlessed = false;      // banked blessing for next egg (max 1 charge)
+  bool eggRaidBlessed = false;   // active waiting egg carries Raid Blessing (+1 31 IV)
+  bool eggGolden = false;        // active waiting egg is Farewell + Raid Golden Egg
+  uint16_t raidWins = 0;         // Weekend Raid Boss victories (shown on Trainer card)
+  // Transient curated postcard trigger (consumed by main loop to enqueue event):
+  // 1 = Shiny hatched/caught, 2 = Final-form evolution
+  uint8_t pendingPostcardKind = 0;
+  int16_t pendingPostcardDex = 0;
+  bool pendingPostcardShiny = false;
+
+  bool hasGoldenEgg() const { return isEgg() && (eggRaidBlessed || eggGolden); }
+  void grantRaidVictory();
+  // Care Package / Playdate / Cheer effects (safe clamping)
+  void applyPlaydateReward(bool &ballAdded);
+  void applyCarePackage(uint8_t kind, uint8_t ballType, uint8_t &ballAddedOut);
+  void applyIncomingCheer();
 
   // Poke Ball economy
   uint8_t addBalls(uint8_t type, uint8_t qty, bool toast = true, BallReward *inlineOut = nullptr);

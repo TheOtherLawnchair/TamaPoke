@@ -232,3 +232,100 @@ OtaStatus otaRunCheck(const char *curVer, OtaProgressCb cb) {
   gOta.lastStatus = OTA_UP_TO_DATE;
   return OTA_UP_TO_DATE;
 }
+
+// --- Private-Group Community host transport (real HTTP via libcurl in emu) ---
+#include "../../social.h"
+#ifdef TAMAPOKE_USE_CURL
+#include <curl/curl.h>
+#include <thread>
+#include <mutex>
+#include <atomic>
+
+static std::mutex gEmuSocMux;
+static std::atomic<bool> gEmuSocBusy{ false };
+static std::atomic<bool> gEmuSocDone{ false };
+static SocialSyncState gEmuSocRes = SOC_SYNC_IDLE;
+static std::string gEmuSocBody;
+
+static size_t curlWriteCb(char *ptr, size_t size, size_t nmemb, void *userdata) {
+  auto *out = (std::string *)userdata;
+  out->append(ptr, size * nmemb);
+  return size * nmemb;
+}
+
+bool socialTriggerSync(const Pet &p, const Party &pty, uint32_t nowEpoch, bool manual) {
+  (void)manual;
+  if (!gSocialCfg.configured() || gEmuSocBusy.load()) return false;
+  char reqBuf[8192];
+  size_t reqLen = socialBuildSyncJson(reqBuf, sizeof(reqBuf), p, pty, nowEpoch);
+  std::string url = std::string(gSocialCfg.serverUrl) + "/sync";
+  std::string payload(reqBuf, reqLen);
+
+  gEmuSocBusy.store(true);
+  gEmuSocDone.store(false);
+  gSocial.syncState = SOC_SYNC_BUSY;
+
+  std::thread([url, payload]() {
+    std::string resp;
+    SocialSyncState st = SOC_SYNC_ERR_NET;
+    CURL *curl = curl_easy_init();
+    if (curl) {
+      struct curl_slist *hdrs = curl_slist_append(nullptr, "Content-Type: application/json");
+      curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+      curl_easy_setopt(curl, CURLOPT_HTTPHEADER, hdrs);
+      curl_easy_setopt(curl, CURLOPT_POSTFIELDS, payload.c_str());
+      curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, (long)payload.size());
+      curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, (long)SOCIAL_HTTP_TIMEOUT_MS);
+      curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, (long)SOCIAL_HTTP_TIMEOUT_MS);
+      curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, curlWriteCb);
+      curl_easy_setopt(curl, CURLOPT_WRITEDATA, &resp);
+      CURLcode rc = curl_easy_perform(curl);
+      long httpCode = 0;
+      curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpCode);
+      if (rc == CURLE_OK) {
+        if (httpCode == 200) st = SOC_SYNC_OK;
+        else if (httpCode == 403) st = SOC_SYNC_ERR_AUTH;
+        else st = SOC_SYNC_ERR_NET;
+      }
+      curl_slist_free_all(hdrs);
+      curl_easy_cleanup(curl);
+    }
+    {
+      std::lock_guard<std::mutex> lk(gEmuSocMux);
+      gEmuSocBody = std::move(resp);
+      gEmuSocRes = st;
+    }
+    gEmuSocDone.store(true);
+    gEmuSocBusy.store(false);
+  }).detach();
+  return true;
+}
+
+bool socialSyncBusy() { return gEmuSocBusy.load(); }
+
+bool socialConsumeSyncResult(Pet &p, Party &pty, uint32_t nowEpoch) {
+  if (!gEmuSocDone.load()) return false;
+  std::string body;
+  SocialSyncState st;
+  {
+    std::lock_guard<std::mutex> lk(gEmuSocMux);
+    body = std::move(gEmuSocBody);
+    st = gEmuSocRes;
+  }
+  gEmuSocDone.store(false);
+  bool ok = false;
+  if (st == SOC_SYNC_OK && !body.empty()) {
+    ok = socialApplySyncJson(body.c_str(), p, pty, nowEpoch);
+  }
+  if (!ok) {
+    gSocial.syncState = (st == SOC_SYNC_OK) ? SOC_SYNC_ERR_NET : st;
+    if (gSocial.failStreak < 6) gSocial.failStreak++;
+    if (nowEpoch > 0) gSocial.nextRetryEpoch = nowEpoch + socialBackoffSec(gSocial.failStreak);
+  }
+  return true;
+}
+#else
+bool socialTriggerSync(const Pet &, const Party &, uint32_t, bool) { return false; }
+bool socialSyncBusy() { return false; }
+bool socialConsumeSyncResult(Pet &, Party &, uint32_t) { return false; }
+#endif

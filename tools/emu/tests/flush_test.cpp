@@ -23,6 +23,7 @@ extern Pet pet;
 extern uint8_t settingsPage;
 extern bool cardOpen, galleryOpen, clockOpen, kbOpen, menuOpen, partyOpen, partyPick;
 extern bool trainOpen, movePickOpen, battleOpen, gymOpen, playerOpen, jukeOpen, exploreOpen, evoPickOpen, wifiPortalOpen;
+extern bool friendsOpen, raidLobbyOpen, raidPickOpen, postcardsOpen, tradesOpen;
 extern uint8_t cardPage, jukePage;
 extern uint8_t partyDetail, boxDetail;
 extern bool boxOpen, releaseConfirm, boxBulkMode, boxBulkConfirm;
@@ -33,6 +34,7 @@ static int bad = 0;
 static void clearAll(){
   cardOpen=galleryOpen=clockOpen=kbOpen=menuOpen=partyOpen=partyPick=false;
   trainOpen=movePickOpen=battleOpen=gymOpen=playerOpen=jukeOpen=exploreOpen=evoPickOpen=wifiPortalOpen=false;
+  friendsOpen=raidLobbyOpen=raidPickOpen=postcardsOpen=tradesOpen=false;
   boxOpen=releaseConfirm=boxBulkMode=boxBulkConfirm=false;
   partyDetail=boxDetail=0;
 }
@@ -69,6 +71,11 @@ int main(){
   clearAll(); playerOpen=true;   check("player");
   clearAll(); menuOpen=true;     check("menu");
   clearAll(); exploreOpen=true;  check("explore");
+  clearAll(); friendsOpen=true;  check("friends");   crumbIs("friends");
+  clearAll(); raidLobbyOpen=true; check("raidlobby"); crumbIs("raidlobby");
+  clearAll(); raidPickOpen=true; check("raidpick");  crumbIs("raidpick");
+  clearAll(); postcardsOpen=true; check("postcards"); crumbIs("postcards");
+  clearAll(); tradesOpen=true;   check("trades");    crumbIs("trades");
   // Split-evo picker requires an evolvable split species (e.g. Eevee at Lv.40)
   {
     Pet savedPet = pet;
