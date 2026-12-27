@@ -3,7 +3,7 @@
 [![Flash in browser](https://img.shields.io/badge/flash-in%20browser-FF6B00?logo=googlechrome&logoColor=white)](https://theotherlawnchair.github.io/TamaPoke/web/)
 [![MakerWorld](https://img.shields.io/badge/MakerWorld-3D%20case-00AE42?logo=bambulab&logoColor=white)](https://makerworld.com/es/models/2937822-tamapoke-a-pokemon-pokeball-tamagotchi)
 ![Board](https://img.shields.io/badge/board-ESP32--S3%20round%20AMOLED-E7352C?logo=espressif&logoColor=white)
-![Firmware](https://img.shields.io/badge/firmware-v4.1-8A2BE2)
+![Firmware](https://img.shields.io/badge/firmware-v4.1.1-8A2BE2)
 ![Code](https://img.shields.io/badge/code-MIT-blue)
 ![Languages](https://img.shields.io/badge/languages-8-FFCB05)
 [![Stars](https://img.shields.io/github/stars/TheOtherLawnchair/TamaPoke?style=flat&logo=github&color=yellow)](https://github.com/TheOtherLawnchair/TamaPoke/stargazers)
@@ -342,9 +342,9 @@ New and migrated saves start with **5 Poké Balls** (and `0` Great / Ultra / Mas
 | Ball | Mult | Cap | How to earn |
 |---|:---:|:---:|---|
 | **Poké Ball** | `1.0×` | 30 | `+4` daily first care · `+1` guaranteed on every wild KO · `+1` wellbeing Pickup every 3 healthy hours *(max 4/day)* · `+1` daily minigame variety bonus per game with `≥ 9` training pts *(Bag / Dodge / Brace, max 3/day)* · `+2` Easy Gym win *(shared 2/day Gym cap)* · `+2` per active-pet Medal · `+3` on Evolution |
-| **Great Ball** | `2.0×` | 15 | `+1` Easy E4/Champion or Hard Gym win *(shared 2/day Gym cap)* · `+1` once/day hitting the `+18` training cap in any minigame *(stacks with variety bonus)* · `+1` on Evolution · `15%` chance on Rare wild KO |
-| **Ultra Ball** | `3.5×` | 10 | `+2` proper Farewell · `+2` on 7-day Streak milestones · `+1` Hard Champion clear *(once/day)* |
-| **Master Ball** | 100% | 3 | **One-time milestones:** first Hard Champion clear per region · 30-day Streak · every 50 Pokédex registrations |
+| **Great Ball** | `2.0×` | 30 | `+1` Easy E4/Champion or Hard Gym win *(shared 2/day Gym cap)* · `+1` once/day hitting the `+18` training cap in any minigame *(stacks with variety bonus)* · `+1` on Evolution · `15%` chance on Rare wild KO |
+| **Ultra Ball** | `3.5×` | 20 | `+2` proper Farewell · `+2` on 7-day Streak milestones · `+1` Hard Champion clear *(once/day)* · `+3` Weekend Co-Op Raid Victory |
+| **Master Ball** | 100% | 10 | **One-time milestones:** first Hard Champion clear per region · 30-day Streak · every 50 Pokédex registrations |
 
 ### Eggs & who you get (spawn odds)
 - **First ever pet:** you pick a starter — **Bulbasaur / Charmander / Squirtle**.

@@ -71,7 +71,7 @@ uint8_t biomeAffinity(int16_t dex, uint8_t biome);
 
 // Poke Ball inventory types, caps, and wild encounter timing constants.
 enum : uint8_t { BALL_POKE = 0, BALL_GREAT, BALL_ULTRA, BALL_MASTER, BALL_COUNT };
-static const uint8_t BALL_CAP[BALL_COUNT] = { 30, 15, 10, 3 };
+static const uint8_t BALL_CAP[BALL_COUNT] = { 30, 30, 20, 10 };
 // Training minigame indices for the daily variety Poké Ball bitmask (mgVarMask).
 enum : uint8_t { MG_BAG = 0, MG_DODGE = 1, MG_BRACE = 2, MG_COUNT = 3 };
 #define PICKUP_HOURS_PER_BALL 3

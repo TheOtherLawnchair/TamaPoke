@@ -476,8 +476,8 @@ int main() {
     for (int16_t d = 1; d <= 50; d++) econ.registerWildSpecies(d, false);
     ck(econ.balls[BALL_MASTER] == mBefore + 1, "50 Pokedex registrations awards +1 Master Ball");
 
-    // Ball caps enforced (30 / 15 / 10 / 3) + cap clamping & zero-add suppression
-    econ.setBalls(28, 15, 10, 3);
+    // Ball caps enforced (30 / 30 / 20 / 10) + cap clamping & zero-add suppression
+    econ.setBalls(28, 30, 20, 10);
     econ.pendingBallToast.clear();
     econ.activeBallToast.clear();
     uint8_t addedPartial = econ.addBalls(BALL_POKE, 4, true);
@@ -491,9 +491,9 @@ int main() {
     econ.addBalls(BALL_GREAT, 99, false);
     econ.addBalls(BALL_ULTRA, 99, false);
     econ.addBalls(BALL_MASTER, 99, false);
-    ck(econ.balls[BALL_POKE] == 30 && econ.balls[BALL_GREAT] == 15 &&
-       econ.balls[BALL_ULTRA] == 10 && econ.balls[BALL_MASTER] == 3,
-       "ball inventory caps enforced (30 / 15 / 10 / 3)");
+    ck(econ.balls[BALL_POKE] == 30 && econ.balls[BALL_GREAT] == 30 &&
+       econ.balls[BALL_ULTRA] == 20 && econ.balls[BALL_MASTER] == 10,
+       "ball inventory caps enforced (30 / 30 / 20 / 10)");
 
     // Caught wild mon (Eevee #133, base form) -> Lv.1, 0 training, wildUntrained flag, IVs 8..31 (shiny floor 20)
     PartyMon wildM = econ.makeWildCaughtMon(133, true);
