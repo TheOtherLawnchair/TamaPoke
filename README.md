@@ -8,10 +8,13 @@
 ![Languages](https://img.shields.io/badge/languages-8-FFCB05)
 [![Stars](https://img.shields.io/github/stars/TheOtherLawnchair/TamaPoke?style=flat&logo=github&color=yellow)](https://github.com/TheOtherLawnchair/TamaPoke/stargazers)
 
-A Pokémon tamagotchi for the
+A Pokémon tamagotchi and private-group handheld RPG for the
 **Waveshare ESP32-S3-Touch-AMOLED-1.75** (round 466×466 AMOLED, CO5300 driver
-over QSPI, CST9217 touch over I2C). Raise any of the 809 Pokémon across 7 regions
-(Kanto–Alola), evolve them, train them, battle gym leaders, and complete the Pokédex (shinies included).
+over QSPI, CST9217 touch over I2C). Raise any of the **809 Pokémon across 7
+regions** (Kanto–Alola), travel between **7 living biomes** to hunt and catch
+wild Pokémon, choose **split evolutions**, team up with friends for **Weekend
+Co-Op Raid Bosses**, trade Pokémon across the country with permanent **`OT`
+tags**, and receive **automatic Wi-Fi OTA updates**.
 
 > ### 🙏 Fork lineage
 >
@@ -30,48 +33,60 @@ over QSPI, CST9217 touch over I2C). Raise any of the 809 Pokémon across 7 regio
 
 🔴 **3D-printed Pokéball case + print profiles → [on MakerWorld](https://makerworld.com/es/models/2937822-tamapoke-a-pokemon-pokeball-tamagotchi)** · flash this fork in your browser → **[web installer](https://theotherlawnchair.github.io/TamaPoke/web/)**
 
-## What's different in this fork
+## Major New Features in This Fork (`v4.1`)
 
-Compared to upstream [`crenberries428/TamaPoke`](https://github.com/crenberries428/TamaPoke):
+Built far beyond upstream [`crenberries428/TamaPoke`](https://github.com/crenberries428/TamaPoke), this fork turns TamaPoke into a full **wild-catching + private-group multiplayer** handheld:
 
-- **Step counting & QMI8658 IMU removed:**
-  - Stripped the QMI8658 accelerometer driver (`imu.h`/`imu.cpp`), gait detector (`steps.h`/`steps.cpp`), curved left-edge step plate & 10,000-step rim arc, daily step milestones/rewards, `STEPS <n>` serial command, and obsolete step strings across all 8 languages.
-  - **`Route 1`** in the Jukebox (previously unlocked at 1,000 steps in a day) is now **unlocked from the start**, matching `Title Screen`.
-  - **Save-compatible:** Existing NVS saves and `EXPORT`/`IMPORT` backups containing legacy step keys (`stps`, `sday`, `stpc`) load safely and simply ignore them.
-- **Cleaned-up home screen & hamburger menu UX:**
-  - Removed the clock and battery icon from the top line of the main screen, leaving only a compact, centered **`☰` hamburger menu icon**.
-  - Put the **Pokémon name alone** on the big header line and moved **`Lv. X`** cleanly to the line below it (removing the redundant `"It's happy"` default text while keeping urgent/transient alerts).
-  - Removed the side and bottom swipe-hint chevrons and Pokéball/diamond subicons so the animated biome scenery shines uninterrupted (all swipe gestures still work identically).
-  - Inside the hamburger menu, replaced the redundant **Stats** button with a live **battery status header** (color-coded icon, charging bolt, and percentage) and removed the scary red **RETIRE** button from below Settings (long-pressing the creature for 3 seconds still brings up release/retire safely).
-  - Updated the **Party** screen footer to match every other menu (`tap: back` instead of a non-responsive `CLOSE` box), with tapping anywhere outside the slots or `BOX` button reliably backing out.
-  - Reordered **Settings** pages to **Volume → Brightness → Wild Regions → Language → Time → Wi-Fi → About** so daily toggles come first.
-  - **Phone QR Wi-Fi Setup & 3:00 AM Automatic OTA Updates:** Open **Settings → Wi-Fi** and tap **`SETUP WI-FI`** to broadcast a temporary `TamaPoke-Setup` hotspot with a **2-step auto-advancing QR code** (Step 1 joins the hotspot; the moment a phone connects, Step 2 shows a `http://192.168.4.1` QR code as a fallback if Android suppresses the captive-portal popup). The mobile setup page scans nearby **2.4 GHz** networks so you never type on the watch screen. Wi-Fi stays **completely OFF** during normal play and only spins up briefly at **3:00 AM** (when **Auto-OTA** is enabled and USB is plugged in or battery ≥ 25%) or on **`CHECK NOW`** to download and SHA-256-verify new firmware directly from GitHub Pages into the inactive 3 MB OTA slot (with silent screen-off reboot at 3 AM and ESP-IDF rollback protection).
-  - Added **Box Bulk Release Mode** (hold any occupied Box slot for ~1.5 s to toggle multi-select across Box pages with bottom **Cancel** and **Release (N)** buttons), ensured every Box Pokémon (egg-hatched or wild, even with a full 6/6 party) opens its detail sheet with **Release**, and automatically **compacts/backfills** the Box after releasing or withdrawing so no blank holes are left behind.
-  - Moved the `"joined the party!"` banner into the farewell/release ceremony itself so it never blocks or obscures the waiting egg screen afterwards.
-- **Endless escalating Speed Dodge Run:**
-  - Replaced the short 15-second timed dodge run with an **endless 3-heart arcade run** where boulder speed (`1.0x` → `2.7x`), spawn rate, and double-rock density climb smoothly the further you get.
-  - Added **golden bonus orbs (`+5 pts`)** in open lanes for risk-reward weaving, anti-teleport fairness on consecutive double-rock rows, snappier lane switching, and a `0.9 s` post-hit invulnerability window so you can reposition instead of getting combo-hit.
-- **Interactive Wild Biome Encounters, Explore Field Trips, Catching & Poké Ball Economy:**
-  - **Wild Spawns & Rebalanced Biome Odds:** Unevolved base-form Pokémon appear in the mid-ground across all 7 biomes (Meadow, Beach, Forest, Volcano, Mountain, Snow, Graveyard) on an unpredictable **30–90 minute triangular RTC timer** (10-minute silent active window + 60-second wake grace period) with a **1/64 shiny rate** (sparkle animation + `*!` badge). Rare rates use a dynamic per-biome cap (`min(biomeCap, 100·R/(2·C+R), 4·R)` — `12%` Meadow/Mountain/Volcano/Snow/Graveyard, `8%` Beach/Forest), secondary-type crossover for tiny biomes (**Volcano**, **Snow**, **Graveyard** only), and anti-sniper Meadow Common fallback whenever a biome has `0` Commons. **Starters, Baby Pokémon, Legendaries/Mythicals, evolved forms, and split evolutions** never spawn wild (Egg-only / evolution-only). PSRAM-safe: passive background biome residents temporarily step aside while a wild sprite is loaded.
-  - **Interactive Split-Evolution Choice UI:** When **Eevee**, **Tyrogue**, **Slowpoke**, **Poliwhirl**, **Gloom**, **Wurmple**, or **Clamperl** reaches its evolution threshold, tapping Evolve opens a touch-friendly **Evolution Choice picker** (2–3 options on one screen, or a swipe/tap-paginated 2×2 grid for Eevee's 8 forms) showing thumbnails, `NEW` vs. registered Pokédex badges, and `"Keep Form"` — automatically filtered by installed microSD sprite packs. Split targets (**Hitmonlee/Hitmonchan/Hitmontop, Slowking, Politoed, Bellossom, Cascoon, Gorebyss**) are evolution-only and no longer hatch from eggs (**Tyrogue** hatches from eggs; **Shedinja** remains egg-hatchable).
-  - **Wild Regions Filter (Settings):** New swipeable **Wild Regions** page in Settings (`6` pages total) with multi-select toggles for all 7 regions (Kanto–Alola). Regions missing a microSD sprite pack are automatically disabled and excluded, along with spriteless species.
-  - **Explore (Field Trip) Mode:** Open **Explore** from the hamburger menu to travel to any biome (`-10 ENE`; **Return Home** is free). A **3-tier dual-type habitat affinity matrix** (Native / Neutral / Hostile / Graveyard Spooked) governs stat drain, Restless Sleep, overnight auto-return Home, and **3-strike retreats** whenever a stat hits `≤ 10` away from home.
-  - **Wild Battles, Catching & Box-to-Active Raising:** Tapping an active wild Pokémon starts a turn-based wild battle (`-10 ENE`, or `-15 ENE` in Hostile biomes) with a **`BALL`** action opening a Poké / Great / Ultra / Master Ball picker, animated throw arc, 1–3 shake wobbles, and latched capture ball. KO wins award `+1–2` stat training + a guaranteed `+1 Poké Ball` (plus a 15% chance for `+1 Great Ball` on Rare wild KOs). Caught wild Pokémon are stored in the **Box** at Level 1 with `0` training and fresh standard IVs (`8–31`, shiny floor `20`), and can be chosen via **`RAISE FROM BOX`** whenever a new egg waits (while retired pets remain strictly frozen).
-  - **Rebalanced Poké Ball Economy & Visual Reward Badges:** Existing and new saves start with **5 Poké Balls** and earn balls across daily first care (`+4`), guaranteed wild KOs, 3-hour wellbeing Pickup, daily minigame variety & `+18` cap runs, Gyms, Elite Four/Champions, per-pet medals, evolutions, proper Farewells, streak milestones, and every 50 Pokédex registrations — with context-aware inline badges on result screens and floating home-screen reward pills. See [Wild Encounters, Biome Exploration & Poké Balls](#wild-encounters-biome-exploration--poké-balls) below for the exact numbers.
-- **Private-Group Async Community System (`/server` + Firmware `v4.1`):**
-  - Self-hostable **Docker Compose + FastAPI + SQLite (WAL)** relay in [`server/`](server/README.md) with PBKDF2-hashed private group passcodes, strict `groupCode` isolation, idempotent `POST /sync`, and Dockge + Cloudflare Tunnel instructions. When unconfigured, all social features stay completely dormant with zero Wi-Fi wakeups.
-  - **Battery-Optimized Burst Sync:** Wi-Fi stays **OFF** during normal gameplay. Sync runs asynchronously on Core 0 in brief bursts (on wake with a 60-min cooldown, every 30 min while USB charging, on manual **Sync Now**, and immediately after a Raid attempt or Trade confirmation), skipping auto-sync below 15% battery unplugged with a 5-second timeout, exponential fast-fail backoff, and NVS offline event queueing. Configure both Wi-Fi and Group Relay together via the phone QR portal (**Settings → Wi-Fi → SETUP WI-FI**) or over serial (`GROUP <url> <code> <pass>`).
-  - **Weekend Co-Op Raid Bosses:** Fixed weekend window (Fri 5:00 PM ET – Sun 11:59 PM PT) rolling 1 of 53 Gen 1–3 bosses (~70% Final Forms, ~30% Legendaries/Mythicals; Snorlax/Slaking/Blissey excluded; 12-week no-repeat). Locked **Lv 73** boss (IV 16, `0` ATK/SPE training, `15` DEF/SpD training, offense smoothed toward `100`, bulk smoothed toward `95`, `0.65×` Speed, `0.65×` outgoing damage on Turns 1–9, curated 65–90 BP kit with non-Dark coverage for Psychic bosses, and **Turn-10 Boss Enrage** ramping `1.5^(turn-9)` damage while bypassing immunities/resistances) with shared group HP (`round(19.0 × smoothedLv73Hp × activeMembers)`), 2 attempts per weekend with a 24h heal cooldown (retreating or rebooting mid-fight consumes the attempt), unified 1–3 Pokémon squad picker (Active Pet → Party → Box sorted by Lv desc), atomic delta damage, single color-coded GO-style home-screen Raid Icon next to the Level line (Crimson = ready, Gray = healing, Gold = claim reward), and stacked **Raid Blessing / Golden Egg** victory rewards (`+3 Ultra Balls`, `+1 Raid Victories`, guaranteed 31 IV, and Runaway Curse neutralization).
-  - **Cross-Country Playdates, Care Packages, Curated Postcards & 2-Way Mailbox Trading:** Visiting brothers' Pokémon appear for 10 min on wake (strict 11-min clear runway before `nextSpawnEpoch` without shifting wild timers, `+10 JOY / +1 Bond / +1 Poké Ball`), 1 Care Package per brother/day (**Cheer**, **Treat**, or **Gift a Ball** from your bag), curated Milestone Postcards (**Shiny**, **Final-Form Evolution**, **Raid Victory**, 72h expiry + one-tap **Send Cheers**), and **2-Way Mailbox Trading** for any Box Pokémon (locked Outbox, Link Cable swap animation, 7-day auto-expiry, and permanent **`OT` tags** preserved across raising, evolutions, and Party retirement).
-- **Browser Web Installer & Built-in Assets:**
-  - Live one-click browser installer at **[`https://theotherlawnchair.github.io/TamaPoke/web/`](https://theotherlawnchair.github.io/TamaPoke/web/)** (flashes our `v4.1` firmware without erasing existing saves, and uploads any of the 7 PMD SpriteCollab region sprite packs to the microSD over Web Serial).
-  - **What's built into the firmware vs. microSD:** Game Boy chiptune music (`music.h` + `gbsynth.cpp`), Pokémon cries (`cries.h`), all 7 animated biome backgrounds (`drawScene`), battle backgrounds (`backs.h`), gym badges (`badges.h`), trainer avatars (`avatars.h`), and fonts (`uifont.h`, `cjkfont.h`) are **all compiled directly into the firmware**. Only the animated PMD SpriteCollab Pokémon sprites (`web/sprites-*.pak`, unmodified TPK2 format) are loaded onto the microSD card.
+- **🤝 Private-Group Multiplayer & Weekend Co-Op Raid Bosses (`/server` + Firmware):**
+  - **Weekend Co-Op Raid Bosses:** Every weekend (Fri 5:00 PM ET – Sun 11:59 PM PT), your private group rolls 1 of **53 Gen 1–3 Raid Bosses** (~70% Final Forms, ~30% Legendaries/Mythicals; 12-week no-repeat). Locked **Lv 73** boss with smoothed offense/bulk, curated 65–90 BP movesets, shared group HP (`19.0 × smoothedLv73Hp × activeMembers`), **Turn-10 Boss Enrage** (`1.5^(turn-9)` damage ramp + immunity/resistance bypass), 2 attempts with a 24h heal cooldown, unified 1–3 Pokémon squad picker (Active Pet → Party → Box), atomic delta damage, a single color-coded GO-style home-screen Raid icon, and stacked **Raid Blessing / Golden Egg** rewards (`+3 Ultra Balls`, `+1 Raid Victories`, guaranteed 31 IV, Runaway Curse neutralization).
+  - **Cross-Country Playdates, Care Packages, Postcards & 2-Way Mailbox Trading:** Friends' Pokémon drop by for 10-minute on-wake playdates (strict 11-min clear runway before wild spawns, `+10 JOY / +1 Bond / +1 Poké Ball`); send daily **Care Packages** (**Cheer**, **Treat**, or **Gift a Ball**); receive curated **Milestone Postcards** (**Shiny**, **Final-Form Evolution**, **Raid Victory**) with one-tap **Send Cheers**; and swap **any Box Pokémon** through **2-Way Mailbox Trading** with Link Cable animations and permanent **`OT` tags** preserved across raising, evolutions, and Party retirement.
+  - **Self-Hosted Docker Relay & Battery-First Burst Sync:** Deploy [`server/`](server/README.md) in Dockge + Cloudflare Tunnel in minutes (FastAPI + SQLite WAL, PBKDF2-hashed private group passcodes). Wi-Fi stays **OFF** during normal gameplay and syncs asynchronously on Core 0 in brief bursts (100% offline/dormant when unconfigured).
+- **🌿 Interactive Wild Biome Encounters, Field Trips & Poké Ball Catching:**
+  - **Living Wild Spawns:** Unevolved base-form Pokémon appear in the mid-ground across all **7 biomes** (Meadow, Beach, Forest, Volcano, Mountain, Snow, Graveyard) on an unpredictable **30–90 min triangular RTC timer** (10-min silent window + 60s wake grace) with a **1/64 shiny rate** (sparkle animation + `*!` badge). Dynamic per-biome Rare caps (`8–12%`), secondary-type crossover in Volcano/Snow/Graveyard, and anti-sniper fallback keep every habitat exciting while Starters, Babies, and Legendaries stay Egg-only. Filter active regions anytime on the **Wild Regions** Settings page.
+  - **Explore (Field Trip) Mode:** Travel from the hamburger menu to any biome (`-10 ENE`, free **Return Home**) governed by a **3-tier dual-type habitat affinity matrix** (**Native / Neutral / Hostile / Graveyard Spooked**) with Restless Sleep, overnight auto-return Home, and **3-strike retreats**.
+  - **Wild Battles, Catching & Raise From Box:** Tap an active wild spawn to battle and throw **Poké / Great / Ultra / Master Balls** (animated arc, 1–3 wobbles, latched capture ball). Caught wild Pokémon go to your Box at Lv 1 (`0` training, fresh standard IVs) and can be raised via **`RAISE FROM BOX`** whenever a new egg waits (while retired aces remain frozen).
+  - **Full Poké Ball Economy & Visual Reward Badges:** Start with **5 Poké Balls** and earn balls through daily care (`+4`), guaranteed wild KOs (`+1` Poké + 15% Great on Rares), 3-hour wellbeing Pickup, minigame variety & `+18` cap runs, Gyms/E4/Champions, medals, evolutions, Farewells, streaks, and every 50 Pokédex registrations — displayed with inline result badges and floating home-screen pills. See [Wild Encounters, Biome Exploration & Poké Balls](#wild-encounters-biome-exploration--poké-balls).
+- **✨ Interactive Split-Evolution Choice UI:**
+  - When **Eevee** (all 8 forms, paginated), **Tyrogue**, **Slowpoke**, **Poliwhirl**, **Gloom**, **Wurmple**, or **Clamperl** reaches its evolution level, choose your exact target form on a touch-friendly picker with thumbnails, `NEW` vs. registered Pokédex badges, `"Keep Form"`, and automatic filtering for installed microSD sprite packs. Split evolutions are cleanly evolution-only (removed from egg pools; Tyrogue and Shedinja remain egg-hatchable).
+- **📶 Phone QR Wi-Fi Setup & Automatic 3:00 AM OTA Updates:**
+  - Open **Settings → Wi-Fi → SETUP WI-FI** to spin up a temporary `TamaPoke-Setup` hotspot with a **2-step auto-advancing QR code** — configure your 2.4 GHz Wi-Fi and private-group relay from your phone with zero typing on the watch screen.
+  - Enable **Auto-OTA** to pull SHA-256-verified firmware updates straight from GitHub Pages at **3:00 AM** (when plugged in or battery ≥ 25%, with ESP-IDF rollback protection) or tap **CHECK NOW** anytime.
+- **⚡ Endless Escalating Speed Dodge Run & Gym/LAN Lead Picker:**
+  - Replaced the 15-second dodge timer with an **endless 3-heart arcade run** featuring ramping boulder speed (`1.0x` → `2.7x`), golden **`+5` bonus orbs**, anti-teleport fairness, and a `0.9s` post-hit grace window.
+  - Tap the **`LEAD`** pill on the Gym/LAN team screen to choose which Pokémon opens the fight.
+- **🛠️ Misc & Quality-of-Life Polish:**
+  - **Step counting & QMI8658 IMU removed:** Stripped accelerometer polling, gait detector, left-edge step plate, and step milestones; **`Route 1`** in the Jukebox is unlocked from the start (legacy saves with old step keys load cleanly).
+  - **Cleaner Home, Menu, Party, Settings & Box UX:** Compact centered **`☰`** top menu icon, Pokémon name on line 1 with `Lv. X` below, no side/bottom swipe-hint clutter, live **battery readout** in the menu (with the red Retire button removed — hold the creature 3s to release instead), working **`tap: back`** Party footer, practical Settings order (**Volume → Brightness → Wild Regions → Language → Time → Wi-Fi → About**), **Box Bulk Release Mode** (hold any Box slot for 1.5s to multi-select across pages) with **automatic Box compaction** (no blank holes left behind), goodbye ceremony banner cleanup, and **40 MHz CO5300 QSPI + cached RTC I2C** for flicker-free rendering.
+  - **One-Click Browser Web Installer:** Flash `v4.1` safely around existing saves and load any of the 7 PMD SpriteCollab region packs at **[`theotherlawnchair.github.io/TamaPoke/web/`](https://theotherlawnchair.github.io/TamaPoke/web/)**. All Game Boy chiptune music, cries, 7 animated biomes, battle backdrops, badges, avatars, and fonts are built directly into the firmware; only PMD sprites live on the microSD.
 
 ## Screens
 
-All shots are straight off the 466x466 round panel, rendered headlessly by the
-emulator (`tools/emu/tamapoke-emu --shot <name>`), so they are exactly what the
-hardware draws.
+All shots are straight off the 466×466 round panel, rendered headlessly by the
+emulator (`tools/emu/tamapoke-emu --shot <name>`) with real PMD SpriteCollab sprites, so they are exactly what the hardware draws.
+
+### Multiplayer & Weekend Co-Op Raids (`v4.1`)
+
+| Private Group (`Friends`) | Weekend Raid Lobby | Turn-10 Enraged Boss Battle |
+|---|---|---|
+| <img src="docs/screens/friends.png" width="240"> | <img src="docs/screens/raid_lobby.png" width="240"> | <img src="docs/screens/raid_battle.png" width="240"> |
+
+Connect your private group via a lightweight Docker relay (`server/`), trade Box Pokémon with permanent `OT` tags, send daily Care Packages, host Playdates, and team up every weekend against shared-HP Lv. 73 Raid Bosses that **Enrage on Turn 10**.
+
+### Wild Biome Encounters, Field Trips & Catching (`v4.1`)
+
+| Shiny Wild Encounter | Explore Biomes & Affinity | In-Battle Poké Ball Picker |
+|---|---|---|
+| <img src="docs/screens/wild_spawn.png" width="240"> | <img src="docs/screens/explore.png" width="240"> | <img src="docs/screens/wild_ball.png" width="240"> |
+
+Wild base-form Pokémon appear across all 7 biomes (1/64 shiny with sparkles and `*!` alerts). Travel to new habitats via **Explore** (balancing Native, Neutral, Hostile, and Graveyard-Spooked rules), catch wild Pokémon in battle, and **Raise from Box** when your next egg arrives.
+
+### Split Evolutions, Wi-Fi OTA & Endless Speed Run (`v4.1`)
+
+| Interactive Split-Evo Picker | Wi-Fi & 3 AM Auto-OTA | Endless Speed Dodge Run |
+|---|---|---|
+| <img src="docs/screens/evo_pick.png" width="240"> | <img src="docs/screens/set_wifi.png" width="240"> | <img src="docs/screens/speed.png" width="240"> |
+
+Pick exact forms for Eevee, Tyrogue, Slowpoke, Poliwhirl, Gloom, Wurmple, and Clamperl; set up Wi-Fi + Multiplayer via phone QR code for overnight OTA updates; and push your reflexes in the endless 3-heart Speed Dodge Run.
 
 ### Starting out
 

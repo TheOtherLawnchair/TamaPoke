@@ -33,28 +33,36 @@
   .note { font-size:.9rem; color:#6b6b76; }
   .ver { display:inline-block; font-size:.85rem; font-weight:600; padding:.15rem .7rem; border-radius:999px;
          background:var(--accent); color:#fff; vertical-align:middle; margin-left:.5rem; }
+  .shots { display:grid; grid-template-columns:repeat(3,1fr); gap:.75rem; margin:.9rem 0 .25rem; }
+  .shots figure { margin:0; text-align:center; }
+  .shots img { width:100%; max-width:190px; border-radius:50%; display:block; margin:0 auto; box-shadow:0 3px 10px rgba(0,0,0,.15); }
+  .shots figcaption { font-size:.78rem; color:#6b6b76; margin-top:.35rem; font-weight:500; }
+  @media (max-width:520px) { .shots { grid-template-columns:1fr; } }
 </style>
 </head>
 <body>
 <div class="wrap">
   <h1>🐢 TamaPoke <span class="ver" id="fwver" title="The firmware this page installs">firmware</span></h1>
-  <p class="sub">A <span id="dexcount">Pokémon</span> tamagotchi for the Waveshare ESP32-S3-Touch-AMOLED-1.75.
-     Install it from your browser — no Arduino, no drivers.</p>
+  <p class="sub">A <span id="dexcount">Pokémon</span> handheld RPG &amp; tamagotchi for the Waveshare ESP32-S3-Touch-AMOLED-1.75 — featuring <b>Wild Biome Encounters</b>, <b>Private-Group Multiplayer &amp; Weekend Co-Op Raid Bosses</b>, <b>Split Evolutions</b>, and <b>Wi-Fi OTA Updates</b>. Install it from your browser — no Arduino, no drivers.</p>
 
   <p class="unsupported" id="unsupported">
     ⚠️ Your browser doesn't support Web Serial. Use <b>Chrome</b> or <b>Edge</b> on a computer.
   </p>
 
   <div class="step" style="border-left:4px solid var(--accent)">
-    <p><b>✨ What's different in this fork</b></p>
-    <ul style="margin:.4rem 0 .4rem 1.25rem;padding:0">
-      <li><b>No step counting or IMU:</b> QMI8658 accelerometer polling, the left-edge step plate, and daily step milestones are completely removed. <b>Route 1</b> in the Jukebox is unlocked from the start. Existing saves remain fully compatible.</li>
-      <li><b>Cleaner home screen, Settings, Wi-Fi OTA &amp; Box UX:</b> Compact centered <b>☰</b> hamburger icon at the top, Pokémon name on line 1 with <b>Lv. X</b> below (no redundant "It's happy" text), no side/bottom swipe hint icons cluttering the scenery, and a consistent working <b>tap: back</b> footer on the Party screen. Inside the menu, live <b>battery status</b> replaces Stats and the red Retire button is removed (hold the creature 3 s to release instead). <b>Settings</b> pages open in practical order (<b>Volume → Brightness → Wild Regions → Language → Time → Wi-Fi → About</b>). Use <b>Settings → Wi-Fi → SETUP WI-FI</b> to configure your 2.4 GHz network from your phone via a 2-step QR captive portal (no on-screen typing!) and enable automatic <b>3:00 AM OTA updates</b> directly from GitHub Pages (Wi-Fi stays off during normal play; requires USB or ≥25% battery). In the <b>Box</b>, every Pokémon (egg-hatched or wild, even with a full party) has a <b>Release</b> button, and holding any Box slot enters <b>Bulk Release Mode</b> across pages. The "joined the party!" notice shows during the goodbye ceremony instead of covering the new egg.</li>
-      <li><b>Wild Biome Encounters, Explore Field Trips &amp; Catching:</b> Unevolved base-form wild Pokémon spawn across all 7 biomes on an RTC 30–90 min timer (10-min silent window, 60 s wake grace, dynamic per-biome rare caps of 8–12% with secondary-type crossover for Volcano/Snow/Graveyard and anti-sniper fallback, 1/64 shiny with sparkles; Starters, Babies &amp; Legendaries stay Egg-only). Open <b>Explore</b> from the menu to travel between biomes (<code>-10 ENE</code>, free Return Home) with dual-type Native / Neutral / Hostile / Graveyard-Spooked habitat rules and 3-strike retreats. Tap a wild Pokémon to battle, throw Poké / Great / Ultra / Master Balls (with inline &amp; home-screen reward badges), store catches in the Box, and <b>Raise from Box</b> whenever a new egg waits. Filter spawn regions on the <b>Wild Regions</b> Settings page.</li>
-      <li><b>Interactive Split-Evolution Choices:</b> Choose your target evolution directly on screen for <b>Eevee</b> (all 8 forms, paginated), <b>Tyrogue</b>, <b>Slowpoke</b>, <b>Poliwhirl</b>, <b>Gloom</b>, <b>Wurmple</b>, and <b>Clamperl</b> — with thumbnails, <code>NEW</code> Pokédex badges, and automatic filtering for installed microSD sprite packs.</li>
-      <li><b>Gym/LAN Lead Picker &amp; Display Stability:</b> Tap the <b>LEAD</b> pill on any selected Pokémon on the Gym/LAN team screen to choose who starts the fight first. Tuned CO5300 QSPI to 40 MHz, cached RTC I2C reads, and removed full black clears for flicker-free menu transitions on the Waveshare display.</li>
-      <li><b>Private-Group Async Community System:</b> Optional self-hosted Docker relay (<code>/server</code>) with PBKDF2-isolated private groups and battery-friendly Core 0 burst sync (Wi-Fi stays off during normal play; configures right alongside Wi-Fi in the phone QR portal). Includes <b>Weekend Co-Op Raid Bosses</b> (53 Gen 1–3 Lv 73 bosses, shared HP, 2 attempts/24h cooldown, unified 1–3 Pokémon squad picker, and stacked <b>Golden Egg</b> rewards), <b>Cross-Country Playdates</b> (strict 11-min clear runway before wild spawns), daily <b>Care Packages</b>, curated <b>Milestone Postcards</b> with Cheers, and <b>2-Way Mailbox Trading</b> with permanent <code>OT</code> tags.</li>
-      <li><b>Endless escalating Speed Dodge Run:</b> Replaced the 15 s timer with an endless 3-heart arcade run whose pace, spawn rate, and double-rock density ramp smoothly as you dodge — complete with golden <b>+5</b> bonus orbs, anti-teleport fairness, and 0.9 s post-hit invulnerability.</li>
+    <p style="margin-top:0"><b>🚀 Major features in this release</b></p>
+    <div class="shots">
+      <figure><img src="../docs/screens/raid_lobby.png" alt="Weekend Co-Op Raid Lobby"><figcaption>Weekend Co-Op Raids</figcaption></figure>
+      <figure><img src="../docs/screens/wild_spawn.png" alt="Wild Shiny Biome Encounter"><figcaption>Wild Biome Encounters</figcaption></figure>
+      <figure><img src="../docs/screens/evo_pick.png" alt="Interactive Split-Evolution Picker"><figcaption>Split-Evolution Choices</figcaption></figure>
+    </div>
+    <ul style="margin:.75rem 0 .5rem 1.25rem;padding:0">
+      <li><b>🤝 Private-Group Multiplayer &amp; Weekend Co-Op Raid Bosses:</b> Host a lightweight Docker relay (<code>server/</code>) for your friends or family with PBKDF2-isolated private groups and battery-first Core 0 burst sync (100% offline when unconfigured). Team up every weekend against <b>53 Gen 1–3 Lv. 73 Raid Bosses</b> with shared group HP, <b>Turn-10 Boss Enrage</b>, 2 attempts (24h cooldown), 1–3 Pokémon squad picker, and stacked <b>Golden Egg</b> rewards — plus <b>Cross-Country Playdates</b>, daily <b>Care Packages</b>, curated <b>Milestone Postcards</b>, and <b>2-Way Mailbox Trading</b> with permanent <code>OT</code> tags.</li>
+      <li><b>🌿 Wild Biome Encounters, Field Trips &amp; Poké Ball Catching:</b> Unevolved base-form wild Pokémon spawn across all <b>7 living biomes</b> on an unpredictable 30–90 min RTC timer (10-min silent window, 60 s wake grace, 1/64 shiny with sparkles, dynamic 8–12% biome rare caps; Starters, Babies &amp; Legendaries stay Egg-only). Travel anywhere via <b>Explore</b> (dual-type Native / Neutral / Hostile / Spooked rules + 3-strike retreats), catch wild Pokémon in battle with <b>Poké / Great / Ultra / Master Balls</b>, earn balls across daily play with inline &amp; home reward pills, and <b>Raise from Box</b> whenever a new egg waits.</li>
+      <li><b>✨ Interactive Split-Evolution Choices:</b> Choose your exact evolution directly on screen for <b>Eevee</b> (all 8 forms), <b>Tyrogue</b>, <b>Slowpoke</b>, <b>Poliwhirl</b>, <b>Gloom</b>, <b>Wurmple</b>, and <b>Clamperl</b> — with thumbnails, <code>NEW</code> Pokédex badges, and microSD sprite-pack filtering.</li>
+      <li><b>📶 Phone QR Wi-Fi Setup &amp; 3:00 AM Auto-OTA Updates:</b> Open <b>Settings → Wi-Fi → SETUP WI-FI</b> to configure your 2.4 GHz network and multiplayer relay from your phone via a 2-step QR captive portal (zero watch typing!). Wi-Fi stays off during gameplay and checks for SHA-256-verified updates automatically at <b>3:00 AM</b> (USB or ≥25% battery) or on <b>CHECK NOW</b>.</li>
+      <li><b>⚡ Endless Speed Dodge Run &amp; Gym Lead Picker:</b> Escalating 3-heart arcade dodge run with ramping speed, golden <b>+5</b> bonus orbs, and anti-teleport fairness; tap <b>LEAD</b> on Gym/LAN team select to choose your opener.</li>
+      <li><b>🛠️ Misc &amp; UX Polish:</b> Removed step counting &amp; QMI8658 IMU polling (<b>Route 1</b> unlocked from start; legacy saves stay compatible), decluttered home screen &amp; hamburger menu (live battery readout, hold-to-release safety, working <code>tap: back</code> Party footer), added <b>Box Bulk Release Mode</b> with auto-compaction, reordered Settings (<b>Volume → Brightness → Wild Regions → Language → Time → Wi-Fi → About</b>), and tuned CO5300 40 MHz QSPI for flicker-free transitions.</li>
     </ul>
     <p class="note" style="margin:.5rem 0 0">🎵 <b>Built-in assets:</b> All Game Boy chiptune music, Pokémon cries, all 7 animated biome backgrounds, battle backgrounds, gym badges, trainer avatars, and fonts are compiled directly into the firmware in Step 1. Only the <b>Pokémon sprites</b> need to be loaded onto the microSD in Step 2.</p>
   </div>
@@ -128,11 +136,13 @@
   </div>
 
   <h2>How to play</h2>
-  <p>Care for your egg until it hatches, feed it, play, train it and complete them
-     all. Tap the creature to pet it (or hold 3 s to release); tap the top <b>☰</b> hamburger icon for
-     battery status, Pokédex, Jukebox, and Settings; swipe right for
-     your Party, left for Gyms, up for the creature's Stat/Moves/Medals card,
-     or down for the Player card; the physical PWR button turns the screen off
+  <p>Care for your egg until it hatches, feed it, play, train it, and catch wild
+     Pokémon across 7 biomes. Tap your creature to pet it (or hold 3 s to release);
+     tap a wild Pokémon or visiting friend on screen to battle or play; tap the top
+     <b>☰</b> menu icon for <b>Explore</b>, <b>Friends / Weekend Raids</b>, Pokédex,
+     Jukebox, battery status, and <b>Settings</b> (including phone QR Wi-Fi &amp; OTA
+     setup); swipe right for your Party &amp; Box, left for Gyms, up for Stats/Moves/Medals,
+     or down for your Player card; the physical PWR button turns the screen off
      (short press) or everything off (long press).
      More in the <a href="https://github.com/TheOtherLawnchair/TamaPoke" target="_blank">repository</a>.</p>
   <p class="note">TamaPoke was created by <b>Quique Tortosa</b> —

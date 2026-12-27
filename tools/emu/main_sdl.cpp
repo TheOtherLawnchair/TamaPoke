@@ -190,9 +190,16 @@ void render();
 extern Arduino_Canvas *gfx;
 extern Pet pet;
 extern uint8_t settingsPage;
+#include "ota.h"
+#include "social.h"
 extern bool cardOpen, galleryOpen, clockOpen, kbOpen, menuOpen, partyOpen, partyPick, trainOpen, movePickOpen, exploreOpen;
+extern bool evoPickOpen, friendsOpen, raidLobbyOpen;
+extern uint8_t evoPickPage, raidPickSelCount;
+extern int16_t raidPickSel[3];
 extern uint8_t btlMenu, btlMsgCount;
+extern uint16_t btlHpShown[2];
 void startWildBattle();
+void startRaidBattle();
 void ensureWildMon();
 uint32_t rtcEpoch();
 extern uint8_t cardPage;
@@ -465,7 +472,75 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
   }
   else if (!strcmp(screen, "wildregions")) {
     clockOpen = true;
-    settingsPage = 4;  // SET_WILD
+    settingsPage = 2;  // SET_WILD
+  }
+  else if (!strcmp(screen, "set_wifi")) {
+    snprintf(gOta.ssid, sizeof(gOta.ssid), "HomeWiFi-2.4G");
+    gOta.autoOta = true;
+    clockOpen = true;
+    settingsPage = 5;  // SET_WIFI
+  }
+  else if (!strcmp(screen, "evo_pick")) {
+    pet.dbgHatchAs(134, false);  // register Vaporeon so NEW shows on the other forms
+    pet.dbgHatchAs(133, false);  // Eevee
+    pet.ageMinutes = 35UL * MINUTES_PER_LEVEL;
+    evoPickOpen = true;
+    evoPickPage = 0;
+  }
+  else if (!strcmp(screen, "friends") || !strcmp(screen, "raid_lobby") || !strcmp(screen, "raid_battle")) {
+    uint32_t ep = rtcEpoch();
+    socialLoad();
+    socialSaveConfig("https://squirtlesquad.lakind.org", "SQUAD", "demo");
+    gSocial.memberCount = 3;
+    snprintf(gSocial.members[0].deviceId, sizeof(gSocial.members[0].deviceId), "%s", gSocialCfg.deviceId);
+    snprintf(gSocial.members[0].name, sizeof(gSocial.members[0].name), "SEAN");
+    gSocial.members[0].speciesId = 6; gSocial.members[0].level = 73; gSocial.members[0].dexCount = 142; gSocial.members[0].streak = 14;
+    snprintf(gSocial.members[1].deviceId, sizeof(gSocial.members[1].deviceId), "bro-mike");
+    snprintf(gSocial.members[1].name, sizeof(gSocial.members[1].name), "MIKE");
+    gSocial.members[1].speciesId = 131; gSocial.members[1].shiny = true; gSocial.members[1].level = 68; gSocial.members[1].dexCount = 118; gSocial.members[1].streak = 9;
+    snprintf(gSocial.members[2].deviceId, sizeof(gSocial.members[2].deviceId), "bro-chris");
+    snprintf(gSocial.members[2].name, sizeof(gSocial.members[2].name), "CHRIS");
+    gSocial.members[2].speciesId = 248; gSocial.members[2].level = 71; gSocial.members[2].dexCount = 131; gSocial.members[2].streak = 11;
+
+    gSocial.raid = SocialRaid();
+    gSocial.raid.active = true;
+    gSocial.raid.live = true;
+    snprintf(gSocial.raid.weekendKey, sizeof(gSocial.raid.weekendKey), "2026-12-26");
+    gSocial.raid.bossDex = 150;   // Mewtwo
+    gSocial.raid.bossBiome = 0;
+    gSocial.raid.maxHp = raidBossMaxHp(150, 3);  // 11400
+    gSocial.raid.curHp = 7420;
+    gSocial.raid.startTs = ep - 36000;
+    gSocial.raid.endTs = ep + 126000;
+    gSocial.raid.canFight = true;
+    gSocial.raid.attemptsUsed = 0;
+    gSocial.raid.syncedAtEpoch = ep;
+    gSocial.raid.breakdownCount = 2;
+    snprintf(gSocial.raid.breakdownName[0], sizeof(gSocial.raid.breakdownName[0]), "MIKE");
+    gSocial.raid.breakdownDmg[0] = 2140;
+    snprintf(gSocial.raid.breakdownName[1], sizeof(gSocial.raid.breakdownName[1]), "CHRIS");
+    gSocial.raid.breakdownDmg[1] = 1840;
+
+    if (!strcmp(screen, "friends")) {
+      friendsOpen = true;
+    } else if (!strcmp(screen, "raid_lobby")) {
+      raidLobbyOpen = true;
+      ensureWildMon();
+    } else {
+      pet.dbgHatchAs(248, false);  // Tyranitar vs Enraged Mewtwo
+      pet.ageMinutes = 72UL * MINUTES_PER_LEVEL;
+      pet.ivAtk = pet.ivDef = pet.ivSpe = pet.ivHp = 24;
+      pet.trAtk = pet.trDef = pet.trSpe = 50;
+      pet.relearnFromLevel();
+      raidPickSelCount = 1;
+      raidPickSel[0] = 0;
+      startRaidBattle();
+      btlFoe.raidTurn = RAID_ENRAGE_TURN;  // Turn 10 Enraged visual state!
+      btlFoe.hp = 6180; btlHpShown[1] = 6180;
+      btlYou.hp = btlYou.maxHp * 3 / 5; btlHpShown[0] = btlYou.hp;
+      btlMsgCount = 0;
+      btlMenu = 0;
+    }
   }
   else if (!strcmp(screen, "party") || !strcmp(screen, "partyfull")) {
     partyOpen = true;
