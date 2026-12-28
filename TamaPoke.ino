@@ -39,6 +39,9 @@
 #include "ota.h"
 #include "qr.h"
 #include "social.h"
+#ifdef ESP_PLATFORM
+#include <nvs.h>
+#endif
 
 // Version del firmware. Subir este numero en cada release (y manifest.json para
 // el instalador web). Se muestra en la pantalla de ajustes y por serie al arrancar.
@@ -905,7 +908,10 @@ void setup() {
   touch.setPins(TP_RESET, TP_INT);
   bool touchOk = false;
   for (int i = 0; i < 3 && !touchOk; i++) {  // sometimes fails on the first attempt
-    touchOk = touch.begin(Wire, 0x5A, IIC_SDA, IIC_SCL);
+    if (i2cLock(100)) {
+      touchOk = touch.begin(Wire, 0x5A, IIC_SDA, IIC_SCL);
+      i2cUnlock();
+    }
     if (!touchOk) delay(150);
   }
   if (!touchOk) Serial.println("CST9217 not detected");
@@ -918,9 +924,11 @@ void setup() {
   pinMode(TP_INT, INPUT_PULLUP);
   attachInterrupt(digitalPinToInterrupt(TP_INT), touchIsr, FALLING);
 
+  // Mount SD BEFORE party.begin() so the 120-slot Box loads from (or migrates
+  // one-time to) atomic microSD /box.bin instead of filling the 20 KB NVS partition.
+  sdBegin();
   party.begin();
   pet.begin();
-  sdBegin();
   thumbs.load();
 
   // real clock: apply the time it was switched off
@@ -1573,7 +1581,47 @@ void handleSerial() {
     Serial.print("OWNER ");
     Serial.println(pet.ownerName);
     Serial.println("DONE");
+  } else if (line == "BOX") {
+    Serial.printf("BOX backend=%s count=%u/%u locked=%u\n",
+                  party.boxUsingSd() ? "SD:/box.bin" : "NVS",
+                  (unsigned)party.boxCount(), (unsigned)BOX_SLOTS,
+                  (unsigned)party.boxLockedCount());
+    for (uint8_t i = 0; i < BOX_SLOTS; i++) {
+      const PartyMon &m = party.box[i];
+      if (m.empty()) continue;
+      const char *nm = m.nick[0] ? m.nick : DEX_TBL[m.dex].name;
+      const char *ot = party.boxOtAt(i);
+      Serial.printf("  [%03u] #%03d %-11s Lv.%-2u%s%s%s%s%s\n",
+                    (unsigned)i, (int)m.dex, nm, (unsigned)m.level,
+                    m.shiny ? " SHINY" : "",
+                    m.isWildUntrained() ? " WILD" : "",
+                    party.boxIsLocked(i) ? " LOCK" : "",
+                    ot[0] ? " OT:" : "", ot[0] ? ot : "");
+    }
+    Serial.println("DONE");
+  } else if (line == "NVS") {
+#ifdef ESP_PLATFORM
+    nvs_stats_t st;
+    esp_err_t err = nvs_get_stats(NULL, &st);
+    if (err == ESP_OK) {
+      Serial.printf("NVS used=%u free=%u total=%u ns=%u (%.1f%% used)\n",
+                    (unsigned)st.used_entries, (unsigned)st.free_entries,
+                    (unsigned)st.total_entries, (unsigned)st.namespace_count,
+                    st.total_entries ? (100.0 * st.used_entries / st.total_entries) : 0.0);
+    } else {
+      Serial.printf("NVS nvs_get_stats err=%d\n", (int)err);
+    }
+#else
+    Serial.println("NVS host-emu (in-memory mock)");
+#endif
+    Serial.printf("BLOBS party=%uB party_ot=%uB box=%uB box_ot=%uB box_lck=%uB boxBackend=%s\n",
+                  (unsigned)sizeof(party.slots), (unsigned)sizeof(party.slotOt),
+                  (unsigned)sizeof(party.box), (unsigned)sizeof(party.boxOt),
+                  (unsigned)sizeof(party.boxLocked),
+                  party.boxUsingSd() ? "SD:/box.bin" : "NVS");
+    Serial.println("DONE");
   } else if (line == "WIPE") {
+    party.boxWipeStorage();
     pet.factoryReset();     // wipes NVS and reboots -> new game (starter choice)
     Serial.println("DONE");
     delay(100);
@@ -1674,7 +1722,11 @@ void handleTouch() {
   if (!gTouchIrq && !wasPressed) return;
   gTouchIrq = false;
   int16_t x, y;
-  bool pressed = touch.getPoint(&x, &y, 1) > 0;
+  bool pressed = false;
+  if (i2cLock(50)) {
+    pressed = touch.getPoint(&x, &y, 1) > 0;
+    i2cUnlock();
+  }
 
   // punching bag: every touch counts instantly (rapid mashing)
   if (sackOpen) {
@@ -6909,6 +6961,11 @@ void renderBattle() {
         if (!party.boxAdd(caughtMon)) {
           wildPendingCatch = caughtMon;
           wildBoxFull = true;
+        } else {
+          Serial.printf("WILD CATCH #%d %s -> Box (%u/%u, %s)\n",
+                        (int)caughtMon.dex, btlFoe.name,
+                        (unsigned)party.boxCount(), (unsigned)BOX_SLOTS,
+                        party.boxUsingSd() ? "SD" : "NVS");
         }
         btlSay(T(S_CAUGHT_FMT), btlFoe.name);
         drawMiniBall(324, 136, 12, btlBallType);

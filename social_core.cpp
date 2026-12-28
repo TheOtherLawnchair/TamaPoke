@@ -140,7 +140,13 @@ static void saveQueueNvs() {
   if (!p.begin("tamapoke", false)) return;
   p.putUChar("soc_qn", gSocial.queueCount);
   if (gSocial.queueCount > 0) {
-    p.putBytes("soc_q", gSocial.queue, gSocial.queueCount * sizeof(SocialOutEvent));
+    size_t want = gSocial.queueCount * sizeof(SocialOutEvent);
+    size_t wrote = p.putBytes("soc_q", gSocial.queue, want);
+    if (wrote != want) {
+      Serial.printf("NVS soc_q write FAILED (%u/%u)\n", (unsigned)wrote, (unsigned)want);
+    }
+  } else {
+    p.remove("soc_q");
   }
   p.end();
 }
@@ -150,7 +156,13 @@ static void saveLocksNvs() {
   if (!p.begin("tamapoke", false)) return;
   p.putUChar("soc_ln", gSocial.lockCount);
   if (gSocial.lockCount > 0) {
-    p.putBytes("soc_lck", gSocial.locks, gSocial.lockCount * sizeof(SocialOutboxLock));
+    size_t want = gSocial.lockCount * sizeof(SocialOutboxLock);
+    size_t wrote = p.putBytes("soc_lck", gSocial.locks, want);
+    if (wrote != want) {
+      Serial.printf("NVS soc_lck write FAILED (%u/%u)\n", (unsigned)wrote, (unsigned)want);
+    }
+  } else {
+    p.remove("soc_lck");
   }
   p.end();
 }

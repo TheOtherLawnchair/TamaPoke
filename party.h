@@ -70,7 +70,9 @@ public:
   void boxReplaceAt(uint8_t i, const PartyMon &m, const char *ot = nullptr);
   void boxReleaseAt(uint8_t i);
   void boxCompact(bool persist = true);
-  void boxSave();
+  bool boxSave();
+  bool boxUsingSd() const { return boxOnSd; }
+  void boxWipeStorage();
   bool hasWildUntrainedInBox() const;
   // OT & trade-lock helpers
   const char *slotOtAt(uint8_t i) const { return i < PARTY_SLOTS ? slotOt[i] : ""; }
@@ -96,6 +98,16 @@ public:
 
 private:
   Preferences prefs;
+  bool boxOnSd = false;
+  bool boxLoadFromSd();
+  bool boxSaveToSd();
+  void boxLoadLegacyNvs();
 };
 
 extern Party party;
+
+#ifndef ESP_PLATFORM
+// Host-test hook: set a temp file path to exercise the exact atomic SD
+// (/box.tmp -> flush -> rename + CRC16 + NVS migration) code path in unit tests.
+void partySetBoxSdPath(const char *path);
+#endif

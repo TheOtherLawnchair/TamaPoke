@@ -3,6 +3,7 @@
 #include "cry.h"
 #include "music.h"
 #include "pin_config.h"
+#include "rtcbat.h"
 #include <Arduino.h>
 #include <Wire.h>
 #include <ESP_I2S.h>
@@ -25,19 +26,25 @@ static bool gOn = true;
 static QueueHandle_t gQ = nullptr;
 static QueueHandle_t gCryQ = nullptr;   // dex numbers; a cry needs 16 bits, an effect id does not
 
-// ---- codec I2C ----
+// ---- codec I2C (protected by shared Wire mutex) ----
 static bool esW(uint8_t reg, uint8_t val) {
+  if (!i2cLock(50)) return false;
   Wire.beginTransmission(ES8311_ADDR);
   Wire.write(reg);
   Wire.write(val);
-  return Wire.endTransmission() == 0;
+  bool ok = Wire.endTransmission() == 0;
+  i2cUnlock();
+  return ok;
 }
 static uint8_t esR(uint8_t reg) {
+  if (!i2cLock(50)) return 0;
   Wire.beginTransmission(ES8311_ADDR);
   Wire.write(reg);
   Wire.endTransmission(false);
   Wire.requestFrom(ES8311_ADDR, 1);
-  return Wire.available() ? Wire.read() : 0;
+  uint8_t v = Wire.available() ? Wire.read() : 0;
+  i2cUnlock();
+  return v;
 }
 
 // Init sequence VERIFIED ON THIS BOARD (PlaneRadar2.0 project, same
@@ -45,8 +52,11 @@ static uint8_t esR(uint8_t reg) {
 // and internal reference feeding the DAC (reg44=0x58); without those two the codec
 // answered over I2C but no audio came out. 16kHz, 16-bit, I2S slave.
 static bool es8311Init() {
+  if (!i2cLock(100)) return false;
   Wire.beginTransmission(ES8311_ADDR);
-  if (Wire.endTransmission() != 0) return false;
+  bool present = (Wire.endTransmission() == 0);
+  i2cUnlock();
+  if (!present) return false;
 
   // open()
   esW(0x0D, 0xFA); esW(0x44, 0x08); esW(0x44, 0x08);  // power up + 1st-write quirk
@@ -169,18 +179,37 @@ static void playTone(uint16_t f, uint16_t ms) {
   }
 }
 
-// Renders `ms` of audio and pushes it to the codec. Everything sounds through
-// here now -- there is no separate "play a tone" path any more, which is what
-// lets music keep going while an effect cuts across it.
+// Renders `ms` of audio and pushes it to the codec. Always yields to FreeRTOS
+// (IDLE0) when muted, on short/failed I2S writes, or if DMA FIFO absorbs a
+// slice instantaneously -- so audioTask can NEVER starve Core 0's task WDT.
 static void pump(uint32_t ms) {
+  if (!ms) { vTaskDelay(1); return; }
   uint32_t left = (uint32_t)((uint64_t)ms * GB_RATE / 1000);
+  if (!gVol) {
+    // Muted: advance synth timers so gSyn.busy() still terminates on schedule,
+    // then sleep cleanly instead of hammering I2S.
+    while (left) {
+      size_t n = left > 256 ? 256 : left;
+      gSyn.render(mono, n, 0);
+      left -= n;
+    }
+    vTaskDelay(pdMS_TO_TICKS(ms));
+    return;
+  }
+  uint32_t t0 = millis();
   while (left) {
     size_t n = left > 256 ? 256 : left;
     gSyn.render(mono, n, gVol);
     for (size_t i = 0; i < n; i++) { buf[i * 2] = mono[i]; buf[i * 2 + 1] = mono[i]; }
-    i2s.write((uint8_t *)buf, n * 4);
+    size_t wrote = i2s.write((uint8_t *)buf, n * 4);
+    if (wrote == 0) {
+      // I2S write failed / stalled: sleep rather than spinning Core 0.
+      vTaskDelay(pdMS_TO_TICKS(10));
+      return;
+    }
     left -= n;
   }
+  if ((millis() - t0) < 1) vTaskDelay(1);
 }
 
 static void audioTask(void *) {
@@ -193,15 +222,32 @@ static void audioTask(void *) {
 
   for (;;) {
     uint8_t m = gMusic;
+    if (!gOn || !gReady) {
+      gSyn.allOff();
+      if (ampOn) { digitalWrite(PA, LOW); ampOn = false; }
+      playing = MUS_NONE; mi1 = mi2 = 0; at1 = at2 = clock = 0;
+      // Drain stale queued items and sleep cleanly so IDLE0 always runs.
+      int16_t dropCry;
+      while (xQueueReceive(gCryQ, &dropCry, 0) == pdTRUE) {}
+      xQueueReceive(gQ, &id, pdMS_TO_TICKS(40));
+      continue;
+    }
+
+    // If music was just stopped (e.g. leaving battle/catch to main), silence
+    // active music voices immediately so gSyn.busy() cannot trap wantAudio=true.
+    if (m == MUS_NONE && playing != MUS_NONE) {
+      gSyn.allOff();
+      playing = MUS_NONE; mi1 = mi2 = 0; at1 = at2 = clock = 0;
+    }
+
     bool wantAudio = (m != MUS_NONE) || gSyn.busy();
-    if (!gOn || !gReady) { gSyn.allOff(); m = MUS_NONE; wantAudio = false; }
 
     // A cry is played like an effect: it takes all three voices until it ends.
     int16_t cryDex;
     if (xQueueReceive(gCryQ, &cryDex, 0) == pdTRUE) {
       CryPlayer cp;
-      if (gOn && gReady && cp.begin(cryDex)) {
-        if (!ampOn) { digitalWrite(PA, HIGH); delay(6); ampOn = true; }
+      if (cp.begin(cryDex)) {
+        if (!ampOn) { digitalWrite(PA, HIGH); vTaskDelay(pdMS_TO_TICKS(6)); ampOn = true; }
         gSyn.allOff();
         uint32_t ms;
         while ((ms = cp.step(gSyn)) != 0) pump(ms);
@@ -216,8 +262,8 @@ static void audioTask(void *) {
     // mixed politely underneath would just be mud; cutting through is both
     // simpler and the right priority.
     if (xQueueReceive(gQ, &id, wantAudio ? 0 : pdMS_TO_TICKS(40)) == pdTRUE) {
-      if (gOn && gReady && id < SFX_COUNT) {
-        if (!ampOn) { digitalWrite(PA, HIGH); delay(6); ampOn = true; }
+      if (id < SFX_COUNT) {
+        if (!ampOn) { digitalWrite(PA, HIGH); vTaskDelay(pdMS_TO_TICKS(6)); ampOn = true; }
         const SfxDef &d = SFX[id];
         for (uint8_t i = 0; i < d.len; i++) {
           uint16_t f = hzToGb(d.n[i].f);
@@ -235,13 +281,19 @@ static void audioTask(void *) {
     }
 
     if (m == MUS_NONE) {
-      if (ampOn && !gSyn.busy()) { digitalWrite(PA, LOW); ampOn = false; }
+      // Drain any lingering SFX tail via pump() so gSyn.busy() always resolves
+      // to false instead of spinning with wantAudio=true and timeout 0!
+      if (gSyn.busy()) {
+        pump(20);
+        continue;
+      }
+      if (ampOn) { digitalWrite(PA, LOW); ampOn = false; }
       playing = MUS_NONE; mi1 = mi2 = 0; at1 = at2 = clock = 0;
       continue;
     }
 
     if (m != playing) { playing = m; mi1 = mi2 = 0; at1 = at2 = clock = 0; }
-    if (!ampOn) { digitalWrite(PA, HIGH); delay(6); ampOn = true; }
+    if (!ampOn) { digitalWrite(PA, HIGH); vTaskDelay(pdMS_TO_TICKS(6)); ampOn = true; }
 
     // 0 = the gym leader battle, 3 = the victory fanfare. Winning used to play
     // index 2, which is the WILD BATTLE theme -- so a win sounded like the fight
@@ -252,7 +304,13 @@ static void audioTask(void *) {
     // start whichever channel is due; each loops back past its own intro
     if (clock >= at1) {
       if (mi1 >= t.n1) {                       // loop, or stop a one-shot
-        if (m == MUS_VICTORY) { gMusic = MUS_NONE; continue; }
+        if (m == MUS_VICTORY) {
+          gMusic = MUS_NONE;
+          gSyn.allOff();
+          playing = MUS_NONE;
+          mi1 = mi2 = 0; at1 = at2 = clock = 0;
+          continue;
+        }
         mi1 = t.loop1; at1 = clock;
       }
       const MusicNote &n = t.ch1[mi1++];

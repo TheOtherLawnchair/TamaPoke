@@ -15,6 +15,8 @@
 static std::string g_spriteDir = SPRITE_DIR;
 void emuSetSpriteDir(const char *d) { g_spriteDir = d; }
 
+bool i2cLock(uint32_t) { return true; }
+void i2cUnlock() {}
 bool sdReady = true;
 bool sdDirty = false;
 // The firmware rescans region art when a pack lands over PUT. There is no card

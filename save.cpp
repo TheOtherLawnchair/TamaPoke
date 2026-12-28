@@ -79,10 +79,26 @@ static uint8_t widthOf(uint8_t kind) {
   }
 }
 
-// Reads one field out of NVS. Returns its length, or -1 if the key is absent --
-// absent is normal (a fresh save has no party) and is simply left out.
+// Reads one field out of NVS (or from party SD-backed Box when Box lives on SD).
+// Returns its length, or -1 if the key is absent.
 static int readField(Preferences &p, const SaveField &f, uint8_t *val) {
-  if (!p.isKey(f.key)) return -1;
+  if (!p.isKey(f.key)) {
+    if (party.boxUsingSd()) {
+      if (!strcmp(f.key, "box")) {
+        memcpy(val, party.box, sizeof(party.box));
+        return (int)sizeof(party.box);
+      }
+      if (!strcmp(f.key, "box_ot")) {
+        memcpy(val, party.boxOt, sizeof(party.boxOt));
+        return (int)sizeof(party.boxOt);
+      }
+      if (!strcmp(f.key, "box_lck")) {
+        memcpy(val, party.boxLocked, sizeof(party.boxLocked));
+        return (int)sizeof(party.boxLocked);
+      }
+    }
+    return -1;
+  }
   switch (f.kind) {
     case SK_U8:   val[0] = p.getUChar(f.key, 0); return 1;
     case SK_I8:   val[0] = (uint8_t)p.getChar(f.key, 0); return 1;
@@ -213,6 +229,9 @@ bool saveImport(const uint8_t *in, size_t n) {
   Preferences p;
   p.begin("tamapoke", false);
   p.clear();
+  bool sdBoxMode = party.boxUsingSd();
+  if (sdBoxMode) party.boxWipeStorage();
+  bool gotSdBox = false;
   at = SAVE_HDR;
   while (at + 4 <= n - 2) {
     uint8_t klen = in[at];
@@ -222,9 +241,24 @@ bool saveImport(const uint8_t *in, size_t n) {
     uint8_t kind = in[vat];
     uint16_t vlen = (uint16_t)in[vat + 1] | ((uint16_t)in[vat + 2] << 8);
     const SaveField *f = fieldFor(key, kind);
-    if (f) writeField(p, *f, in + vat + 3, vlen);
+    const uint8_t *payload = in + vat + 3;
+    if (f) {
+      if (sdBoxMode && !strcmp(key, "box") && vlen <= sizeof(party.box) && vlen % sizeof(PartyMon) == 0) {
+        memcpy(party.box, payload, vlen);
+        gotSdBox = true;
+      } else if (sdBoxMode && !strcmp(key, "box_ot") && vlen == sizeof(party.boxOt)) {
+        memcpy(party.boxOt, payload, vlen);
+        gotSdBox = true;
+      } else if (sdBoxMode && !strcmp(key, "box_lck") && vlen == sizeof(party.boxLocked)) {
+        memcpy(party.boxLocked, payload, vlen);
+        gotSdBox = true;
+      } else {
+        writeField(p, *f, payload, vlen);
+      }
+    }
     at = vat + 3 + vlen;
   }
   p.end();
+  if (sdBoxMode && gotSdBox) party.boxSave();
   return true;
 }

@@ -453,6 +453,70 @@ int main() {
        "Committed NVS guard stays cleared after recovery (no duplicate attempts)");
   }
 
+  // -------------------------------------------------------------------------
+  // 9. 6/6 Full Party + Wild Catch (#280 Ralts) -> Atomic SD Box + NVS Migration
+  // -------------------------------------------------------------------------
+  {
+    const char *sdPath = "/tmp/tamapoke_box_mig_test.bin";
+    remove(sdPath);
+    partySetBoxSdPath(nullptr);
+    nvs().clear();
+
+    // Seed a legacy NVS-backed save with 6/6 Party + 1 legacy Box mon (Eevee, OT: MIKE)
+    Pet p; p.begin(); p.dbgHatchAs(6, false);
+    party.begin();
+    static const int16_t fullSix[6] = { 6, 127, 73, 350, 9, 60 };
+    for (int i = 0; i < 6; i++) {
+      PartyMon pm; pm.dex = fullSix[i]; pm.level = 50; pm.shiny = (i == 2);
+      party.add(pm);
+    }
+    PartyMon legacyBoxMon = p.makeWildCaughtMon(133, false);
+    party.boxAdd(legacyBoxMon, "MIKE");
+    ck(party.isFull() && party.count() == 6 && !party.boxUsingSd() &&
+       nvs().count("box") == 1,
+       "Legacy save has 6/6 Party and 1 Box mon stored in NVS");
+
+    // Mount SD Box storage -> one-time migration copies Box to /box.bin & reclaims NVS
+    partySetBoxSdPath(sdPath);
+    {
+      Party pMig;
+      pMig.begin();
+      ck(pMig.boxUsingSd() && pMig.boxCount() == 1 &&
+         pMig.box[0].dex == 133 && strcmp(pMig.boxOtAt(0), "MIKE") == 0 &&
+         pMig.box[0].isWildUntrained(),
+         "One-time NVS -> SD migration preserves legacy Box mon, wildUntrained flag, and OT");
+      ck(nvs().count("box") == 0 && nvs().count("box_ot") == 0 &&
+         nvs().count("box_lck") == 0,
+         "Migration removes legacy box/box_ot/box_lck blobs from NVS to reclaim 165 entries");
+
+      // Catch wild #280 RALTS while Party is 6/6 -> registers in Dex & saves atomically to SD
+      PartyMon ralts = p.makeWildCaughtMon(280, false);
+      ck(p.isRegistered(280) && pMig.boxAdd(ralts),
+         "Wild #280 RALTS registers in Pokedex and adds to SD-backed Box with 6/6 Party");
+    }
+
+    // Simulate full ESP32 reboot (brand new Party object reloaded from NVS + SD /box.bin)
+    {
+      Party pBoot;
+      pBoot.begin();
+      ck(pBoot.count() == 6 && pBoot.boxUsingSd() && pBoot.boxCount() == 2 &&
+         pBoot.box[0].dex == 133 && strcmp(pBoot.boxOtAt(0), "MIKE") == 0 &&
+         pBoot.box[1].dex == 280 && pBoot.box[1].level == 1 &&
+         pBoot.box[1].isWildUntrained() && !pBoot.boxIsLocked(1),
+         "Reboot preserves 6/6 Party, migrated Eevee (OT: MIKE), and wild #280 RALTS in SD Box");
+
+      // Wipe cleans up both SD file and RAM
+      pBoot.boxWipeStorage();
+    }
+    {
+      Party pWiped;
+      pWiped.begin();
+      ck(pWiped.boxCount() == 0, "boxWipeStorage cleanly clears SD /box.bin");
+    }
+    partySetBoxSdPath(nullptr);
+    remove(sdPath);
+  }
+
   printf("%s\n", bad ? "FAILURES" : "community_test passed");
   return bad ? 1 : 0;
 }

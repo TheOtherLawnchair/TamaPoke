@@ -39,6 +39,7 @@ public:
   }
   void end() { if (started) { closedSet().insert(h); started = false; } }
   void clear() { kv.clear(); }
+  bool remove(const char *k) { if (dead()) return false; return kv.erase(k) != 0; }
   bool isKey(const char *k) { return kv.count(k) != 0; }
 
   template <typename T> void putT(const char *k, T v) {
@@ -65,10 +66,11 @@ public:
   int16_t getShort(const char *k, int16_t d = 0) { return getT(k, d); }
   void putUShort(const char *k, uint16_t v) { putT(k, v); }
   uint16_t getUShort(const char *k, uint16_t d = 0) { return getT(k, d); }
-  void putBytes(const char *k, const void *p, size_t n) {
-    if (dead()) return;
+  size_t putBytes(const char *k, const void *p, size_t n) {
+    if (dead()) return 0;
     const uint8_t *b = (const uint8_t *)p;
     kv[k] = std::vector<uint8_t>(b, b + n);
+    return n;
   }
   // Size of a stored blob, 0 if absent. The firmware uses it to tell an
   // old, shorter record layout from the current one (see Party::begin).
