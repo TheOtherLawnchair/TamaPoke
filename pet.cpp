@@ -585,8 +585,20 @@ uint8_t Pet::eeveeOptions(int16_t *out) const {
   return evoOptions(DEX_EEVEE, out, EEVEE_EVO_COUNT);
 }
 
+uint8_t eggRarityFor(int16_t dex) {
+  if (dex < 1 || dex > DEX_COUNT) return R_COMUN;
+  switch (dex) {
+    // Promoted Kanto Starters (3) + remaining Gen 2/3 Babies (7) -> Rare egg pool
+    case 1: case 4: case 7:
+    case 172: case 173: case 174: case 175: case 236: case 298: case 360:
+      return R_RARO;
+    default:
+      return DEX_TBL[dex].rarity;
+  }
+}
+
 uint8_t Pet::eggRarity() const {
-  return (eggTarget >= 1 && eggTarget <= DEX_COUNT) ? DEX_TBL[eggTarget].rarity : R_COMUN;
+  return (eggTarget >= 1 && eggTarget <= DEX_COUNT) ? eggRarityFor(eggTarget) : R_COMUN;
 }
 
 // picks the egg's species: rarity roll (improved by a full
@@ -658,8 +670,8 @@ EggOdds calcEggOdds(bool farewellBlessed, bool raidBlessed, bool runawayCursed,
   int rareBase = 270;
   int shinyBase = 48;
   if (effectiveFarewell && effectiveRaid) {
-    // Golden Egg (Farewell + Raid Stacked): 15.0% Leg, 60.0% Rare, 25.0% Common, 1/16 Shiny, +1 31 IV
-    legBase = 150;
+    // Golden Egg (Farewell + Raid Stacked): 35.0% Leg, 60.0% Rare, 5.0% Common, 1/16 Shiny, +1 31 IV
+    legBase = 350;
     rareBase = 600;
     shinyBase = 16;
     o.guaranteed31 = true;
@@ -671,16 +683,26 @@ EggOdds calcEggOdds(bool farewellBlessed, bool raidBlessed, bool runawayCursed,
     rareBase = 450;
     shinyBase = 24;
   } else if (effectiveRaid) {
-    // Raid Blessed Alone: 7.5% Leg, 35.0% Rare, 57.5% Common, 1/36 Shiny, +1 31 IV
-    legBase = 75;
-    rareBase = 350;
+    // Raid Blessed Alone: 20.0% Leg, 70.0% Rare, 10.0% Common, 1/36 Shiny, +1 31 IV
+    legBase = 200;
+    rareBase = 700;
     shinyBase = 36;
     o.guaranteed31 = true;
     o.isRaidBlessed = true;
   }
 
-  int leg = dexGe25 ? (legBase + (careBonus / 3) * 10) : 0;
-  int rare = rareBase + careBonus * 10;
+  int leg = 0;
+  int rare = 0;
+  if (dexGe25) {
+    leg = legBase + (careBonus / 3) * 10;
+    rare = rareBase + careBonus * 10;
+  } else {
+    leg = 0;
+    // Under 25 dex (Legendaries still locked): redirect locked Legendary odds
+    // directly into Rare for Raid Blessed Alone (90/10) and Golden Eggs (95/5).
+    // Normal and Farewell-Only keep their existing < 25 dex behavior.
+    rare = (effectiveRaid ? (rareBase + legBase) : rareBase) + careBonus * 10;
+  }
   if (leg > 1000) leg = 1000;
   if (leg + rare > 1000) rare = 1000 - leg;
   int sb = shinyBase - careBonus;
@@ -714,7 +736,7 @@ int16_t Pet::pickEggSpecies() {
       int16_t cand[CAND_MAX];
       int n = 0;
       for (int16_t d = rg.lo; d <= rg.hi && n < CAND_MAX; d++) {
-        if (DEX_TBL[d].rarity != t) continue;
+        if (eggRarityFor(d) != t) continue;
         if (pass == 0 && !lineHasUnregistered(d)) continue;
         // ALL spans every region, so filter per species: a missing Sinnoh pack
         // must not put a Sinnoh creature in a mixed egg.
@@ -740,7 +762,7 @@ int16_t Pet::rollInRegion(uint8_t r, uint8_t tier) {
     int16_t cand[CAND_MAX];
     int n = 0;
     for (int16_t d = rg.lo; d <= rg.hi && n < CAND_MAX; d++)
-      if (DEX_TBL[d].rarity == t && regionAvailable(regionOfDex(d)) &&
+      if (eggRarityFor(d) == t && regionAvailable(regionOfDex(d)) &&
           speciesHasArt(d)) cand[n++] = d;
     if (n) return cand[random(n)];
   }

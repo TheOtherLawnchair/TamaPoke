@@ -3,7 +3,7 @@
 [![Flash in browser](https://img.shields.io/badge/flash-in%20browser-FF6B00?logo=googlechrome&logoColor=white)](https://theotherlawnchair.github.io/TamaPoke/web/)
 [![MakerWorld](https://img.shields.io/badge/MakerWorld-3D%20case-00AE42?logo=bambulab&logoColor=white)](https://makerworld.com/es/models/2937822-tamapoke-a-pokemon-pokeball-tamagotchi)
 ![Board](https://img.shields.io/badge/board-ESP32--S3%20round%20AMOLED-E7352C?logo=espressif&logoColor=white)
-![Firmware](https://img.shields.io/badge/firmware-v4.1.2-8A2BE2)
+![Firmware](https://img.shields.io/badge/firmware-v4.1.3-8A2BE2)
 ![Code](https://img.shields.io/badge/code-MIT-blue)
 ![Languages](https://img.shields.io/badge/languages-8-FFCB05)
 [![Stars](https://img.shields.io/github/stars/TheOtherLawnchair/TamaPoke?style=flat&logo=github&color=yellow)](https://github.com/TheOtherLawnchair/TamaPoke/stargazers)
@@ -563,14 +563,14 @@ TamaPoke `v4.1` adds an optional, strictly private async community layer designe
 - **Home Indicator:** One consistent GO-style Raid icon next to the centered Level line: **Crimson** (attempt ready), **Muted Gray** (24h heal cooldown), **Gold** (boss defeated, reward unclaimed), hidden otherwise.
 - **Victory Rewards & Egg Odds:** Every participant with `> 0` damage claims **+3 Ultra Balls**, **+1 Raid Victories** on the Trainer Card, and a banked **Raid Blessing** (max 1 charge) that stacks with Lv 73 Farewell:
 
-| Egg State | Legendary (`≥25` dex) | Rare | Common | Base Shiny | IV Bonus |
-| :--- | :---: | :---: | :---: | :---: | :--- |
-| **Normal** | `3.0%` | `27.0%` | `70.0%` | `1/48` | Standard |
-| **Raid Blessed Alone** | `7.5%` | `35.0%` | `57.5%` | `1/36` | **+1 guaranteed 31 IV** |
-| **Farewell Blessed (Lv 73)** | `10.0%` | `45.0%` | `45.0%` | `1/24` | Standard |
-| **Golden Egg (Farewell + Raid)** | `15.0%` | `60.0%` | `25.0%` | `1/16` | **+1 guaranteed 31 IV** |
+| Egg State | Legendary (`≥25` dex) | Rare | Common | `< 25` dex Fallback | Base Shiny | IV Bonus |
+| :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| **Normal** | `3.0%` | `27.0%` | `70.0%` | `0 / 27 / 73%` | `1/48` | Standard |
+| **Farewell Blessed (Lv 73)** | `10.0%` | `45.0%` | `45.0%` | `0 / 45 / 55%` | `1/24` | Standard |
+| **Raid Blessed Alone** | `20.0%` | `70.0%` | `10.0%` | **`0 / 90 / 10%`** | `1/36` | **+1 guaranteed 31 IV** |
+| **Golden Egg (Farewell + Raid)** | `35.0%` | `60.0%` | `5.0%` | **`0 / 95 / 5%`** | `1/16` | **+1 guaranteed 31 IV** |
 
-*(Hard `1/8` shiny floor after Streak/Bond modifiers. If an egg was Cursed by a Runaway, a banked Raid Blessing is consumed to neutralize the curse back to a Normal egg.)*
+*(Hard `1/8` shiny floor after Streak/Bond modifiers. Under 25 Pokédex entries, Raid Blessed and Golden Eggs redirect locked Legendary odds directly into Rare. If an egg was Cursed by a Runaway, a banked Raid Blessing is consumed to neutralize the curse back to a Normal egg. All 9 Gen 1–3 Starters and all 10 Gen 1–3 Babies sit in the Rare egg pool: 21 Legendary / 61 Rare / 114 Common across Gen 1–3.)*
 
 ### Playdates, Care Packages, Postcards & 2-Way Mailbox Trading
 - **Cross-Country Playdates:** Up to 1–2 visits/day rotating across brothers, held until wake and displayed for 10 min using their real PMD sprite (falling back to their banked Party if they are on an egg or missing a local SD pack). Strictly enforces an **11-minute clear runway** before `nextSpawnEpoch` so wild spawns are never delayed or displaced. Tap to play (`+10 JOY`, `+1 Bond`, `+1 Poké Ball`, once/day/brother).

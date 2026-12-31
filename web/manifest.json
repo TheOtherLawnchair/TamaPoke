@@ -1,6 +1,6 @@
 {
   "name": "TamaPoke",
-  "version": "4.1.2",
+  "version": "4.1.3",
   "dex_count": 809,
   "new_install_prompt_erase": true,
   "builds": [
@@ -27,6 +27,6 @@
     }
   ],
   "app_path": "firmware/app.bin",
-  "app_size": 2374656,
-  "sha256": "58f4afbaeb1cdd6de0b33b2951ee9787fc7502dc3b3c69260807577217f5d061"
+  "app_size": 2374736,
+  "sha256": "6bd22f92c913f6067208eadc952afe2f33a375630ce0c37dd8eed62cbe97a55f"
 }

@@ -45,7 +45,7 @@
 
 // Version del firmware. Subir este numero en cada release (y manifest.json para
 // el instalador web). Se muestra en la pantalla de ajustes y por serie al arrancar.
-#define FW_VERSION "4.1.2"
+#define FW_VERSION "4.1.3"
 #define PET_CRY_GAP_MS 6000  // minimum time between cries from petting
 
 Arduino_DataBus *bus = new Arduino_ESP32QSPI(
@@ -1318,7 +1318,7 @@ void handleSerial() {
     // simulates 20 egg rolls (does not change the game state)
     for (int i = 0; i < 20; i++) {
       int16_t d = pet.pickEggSpecies();
-      Serial.printf("%d:%s(r%u) ", d, DEX_TBL[d].name, DEX_TBL[d].rarity);
+      Serial.printf("%d:%s(r%u) ", d, DEX_TBL[d].name, (unsigned)eggRarityFor(d));
     }
     Serial.println();
     Serial.println("DONE");

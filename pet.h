@@ -130,6 +130,10 @@ struct EggOdds {
 };
 EggOdds calcEggOdds(bool farewellBlessed, bool raidBlessed, bool runawayCursed,
                     bool dexGe25, int careBonus);
+// Effective egg-pool rarity for a species. Promotes the 3 Kanto Starters
+// (#1, #4, #7) and 7 Common Babies (#172, #173, #174, #175, #236, #298, #360)
+// into R_RARO for egg hatching without mutating DEX_TBL[] metadata.
+uint8_t eggRarityFor(int16_t dex);
 
 // the individual's medals (bitmask)
 enum : uint16_t {

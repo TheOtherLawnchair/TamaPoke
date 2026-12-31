@@ -17,6 +17,7 @@
 #include "battle.h"
 #include "social.h"
 #include "dex.h"
+#include "noart.h"
 #include <cstdio>
 #include <cstring>
 
@@ -48,9 +49,9 @@ int main() {
        "Normal egg: 3.0% Leg, 27.0% Rare, 70.0% Common, 1/48 shiny, standard IVs");
 
     EggOdds rb = calcEggOdds(false, true, false, true, 0);
-    ck(rb.legTenths == 75 && rb.rareTenths == 350 && rb.shinyDenom == 36 &&
+    ck(rb.legTenths == 200 && rb.rareTenths == 700 && rb.shinyDenom == 36 &&
        rb.guaranteed31 && !rb.isGolden && rb.isRaidBlessed,
-       "Raid Blessed alone: 7.5% Leg, 35.0% Rare, 57.5% Common, 1/36 shiny, +1 31 IV");
+       "Raid Blessed alone: 20.0% Leg, 70.0% Rare, 10.0% Common, 1/36 shiny, +1 31 IV");
 
     EggOdds fw = calcEggOdds(true, false, false, true, 0);
     ck(fw.legTenths == 100 && fw.rareTenths == 450 && fw.shinyDenom == 24 &&
@@ -58,9 +59,27 @@ int main() {
        "Farewell Blessed: 10.0% Leg, 45.0% Rare, 45.0% Common, 1/24 shiny, standard IVs");
 
     EggOdds gld = calcEggOdds(true, true, false, true, 0);
-    ck(gld.legTenths == 150 && gld.rareTenths == 600 && gld.shinyDenom == 16 &&
+    ck(gld.legTenths == 350 && gld.rareTenths == 600 && gld.shinyDenom == 16 &&
        gld.guaranteed31 && gld.isGolden && gld.isRaidBlessed,
-       "Golden Egg (Farewell+Raid): 15.0% Leg, 60.0% Rare, 25.0% Common, 1/16 shiny, +1 31 IV");
+       "Golden Egg (Farewell+Raid): 35.0% Leg, 60.0% Rare, 5.0% Common, 1/16 shiny, +1 31 IV");
+
+    // Under-25-dex fallback: Raid Blessed & Golden redirect locked Legendary odds into Rare;
+    // Normal & Farewell-Only retain existing < 25 dex behavior.
+    EggOdds rbLow = calcEggOdds(false, true, false, false, 0);
+    ck(rbLow.legTenths == 0 && rbLow.rareTenths == 900 && rbLow.shinyDenom == 36 &&
+       rbLow.guaranteed31 && !rbLow.isGolden && rbLow.isRaidBlessed,
+       "Raid Blessed (<25 dex): 0% Leg, 90.0% Rare, 10.0% Common");
+
+    EggOdds gldLow = calcEggOdds(true, true, false, false, 0);
+    ck(gldLow.legTenths == 0 && gldLow.rareTenths == 950 && gldLow.shinyDenom == 16 &&
+       gldLow.guaranteed31 && gldLow.isGolden && gldLow.isRaidBlessed,
+       "Golden Egg (<25 dex): 0% Leg, 95.0% Rare, 5.0% Common");
+
+    EggOdds nLow = calcEggOdds(false, false, false, false, 0);
+    EggOdds fwLow = calcEggOdds(true, false, false, false, 0);
+    ck(nLow.legTenths == 0 && nLow.rareTenths == 270 &&
+       fwLow.legTenths == 0 && fwLow.rareTenths == 450,
+       "Normal (<25 dex: 27% Rare) & Farewell-Only (<25 dex: 45% Rare) keep existing behavior");
 
     EggOdds gldCap = calcEggOdds(true, true, false, true, 14);
     ck(gldCap.shinyDenom == 8,
@@ -74,6 +93,36 @@ int main() {
     ck(neut.legTenths == 30 && neut.rareTenths == 270 && neut.shinyDenom == 48 &&
        !neut.guaranteed31 && !neut.isGolden && !neut.isRaidBlessed,
        "Runaway Curse + Raid Blessing neutralizes to Normal (no guaranteed 31 IV, not golden)");
+
+    // Promoted Kanto Starters (3) + Common Babies (7) sit in Rare egg pool,
+    // absent from Common egg pool, yielding exact Gen 1-3 counts (21 Leg / 61 Rare / 114 Com).
+    static const int16_t promoted[10] = { 1, 4, 7, 172, 173, 174, 175, 236, 298, 360 };
+    bool allPromRare = true;
+    for (int16_t d : promoted) {
+      if (eggRarityFor(d) != R_RARO) allPromRare = false;
+    }
+    ck(allPromRare, "All 10 promoted Kanto Starters & Babies classify as R_RARO in eggRarityFor()");
+
+    int g13Leg = 0, g13Rare = 0, g13Com = 0;
+    for (int16_t d = 1; d <= 386; d++) {
+      if (!speciesHasArt(d)) continue;
+      uint8_t r = eggRarityFor(d);
+      if (r == R_LEGENDARIO) g13Leg++;
+      else if (r == R_RARO) g13Rare++;
+      else if (r == R_COMUN) g13Com++;
+    }
+    ck(g13Leg == 21 && g13Rare == 61 && g13Com == 114,
+       "Gen 1-3 egg pool counts exact: 21 Legendary, 61 Rare, 114 Common");
+
+    // Verify 600 Common-tier rolls across Kanto/Johto/Hoenn never return any promoted species
+    nvs().clear();
+    Pet ep; ep.begin();
+    bool leakCom = false;
+    for (int i = 0; i < 600; i++) {
+      int16_t d = ep.rollInRegion((uint8_t)(i % 3), R_COMUN);
+      for (int16_t pr : promoted) if (d == pr) leakCom = true;
+    }
+    ck(!leakCom, "Common egg pool never rolls any of the 10 promoted Starters/Babies");
   }
 
   // Verify hatch() actually guarantees +1 perfect 31 IV on Raid-Blessed eggs
