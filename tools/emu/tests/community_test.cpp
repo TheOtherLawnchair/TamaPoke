@@ -566,6 +566,32 @@ int main() {
     remove(sdPath);
   }
 
+  // -------------------------------------------------------------------------
+  // 10. IV Percentage Calculation & Light-Theme High-Contrast Color Tiers
+  // -------------------------------------------------------------------------
+  {
+    ck(ivTotalPct(31, 31, 31, 31) == 100, "ivTotalPct(31,31,31,31) == 100%");
+    ck(ivTotalPct(8, 8, 8, 8) == 26, "ivTotalPct(8,8,8,8) == 26%");
+    ck(ivTotalPct(31, 24, 18, 29) == 82, "ivTotalPct(31,24,18,29) == 82%");
+    ck(ivTotalPct(24, 24, 24, 24) == 77, "ivTotalPct(24,24,24,24) == 77%");
+    ck(ivTotalPct(0, 0, 0, 0) == 0, "ivTotalPct(0,0,0,0) == 0%");
+
+    // Individual IV color boundaries: 8..23 Black, 24..30 Deep Forest Green, 31 Rich Dark Gold
+    ck(ivColor565(8) == IV_COL_STD && ivColor565(23) == IV_COL_STD,
+       "ivColor565(8) and ivColor565(23) -> Black (IV_COL_STD)");
+    ck(ivColor565(24) == IV_COL_HIGH && ivColor565(30) == IV_COL_HIGH,
+       "ivColor565(24) and ivColor565(30) -> Deep Forest Green (IV_COL_HIGH)");
+    ck(ivColor565(31) == IV_COL_PERFECT,
+       "ivColor565(31) -> Rich Dark Gold (IV_COL_PERFECT)");
+
+    // Total % color boundaries: <75 Black, 75..89 Deep Forest Green, >=90 Rich Dark Gold
+    ck(ivPctColor565(74) == IV_COL_STD, "ivPctColor565(74) -> Black");
+    ck(ivPctColor565(75) == IV_COL_HIGH && ivPctColor565(89) == IV_COL_HIGH,
+       "ivPctColor565(75) and ivPctColor565(89) -> Deep Forest Green");
+    ck(ivPctColor565(90) == IV_COL_PERFECT && ivPctColor565(100) == IV_COL_PERFECT,
+       "ivPctColor565(90) and ivPctColor565(100) -> Rich Dark Gold");
+  }
+
   printf("%s\n", bad ? "FAILURES" : "community_test passed");
   return bad ? 1 : 0;
 }

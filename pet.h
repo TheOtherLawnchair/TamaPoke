@@ -135,6 +135,28 @@ EggOdds calcEggOdds(bool farewellBlessed, bool raidBlessed, bool runawayCursed,
 // into R_RARO for egg hatching without mutating DEX_TBL[] metadata.
 uint8_t eggRarityFor(int16_t dex);
 
+// Shared IV percentage & high-contrast RGB565 color scale (for light/white UI).
+// 31/31/31/31 -> 100%, 8/8/8/8 -> 26%.
+static inline uint8_t ivTotalPct(uint8_t ivHp, uint8_t ivAtk, uint8_t ivDef, uint8_t ivSpe) {
+  uint16_t sum = (uint16_t)ivHp + ivAtk + ivDef + ivSpe;
+  uint16_t pct = (uint16_t)((sum * 100u + 62u) / 124u);
+  return pct > 100 ? 100 : (uint8_t)pct;
+}
+static const uint16_t IV_COL_PERFECT = ((0xB8 >> 3) << 11) | ((0x86 >> 2) << 5) | (0x0B >> 3);  // #B8860B Dark Gold
+static const uint16_t IV_COL_HIGH    = ((0x15 >> 3) << 11) | ((0x80 >> 2) << 5) | (0x3D >> 3);  // #15803D Deep Green
+static const uint16_t IV_COL_STD     = 0x0000;                                                  // #000000 Black
+
+static inline uint16_t ivColor565(uint8_t iv) {
+  if (iv >= 31) return IV_COL_PERFECT;
+  if (iv >= 24) return IV_COL_HIGH;
+  return IV_COL_STD;
+}
+static inline uint16_t ivPctColor565(uint8_t pct) {
+  if (pct >= 90) return IV_COL_PERFECT;
+  if (pct >= 75) return IV_COL_HIGH;
+  return IV_COL_STD;
+}
+
 // the individual's medals (bitmask)
 enum : uint16_t {
   MED_LV10 = 1 << 0, MED_LV25 = 1 << 1, MED_LV50 = 1 << 2,

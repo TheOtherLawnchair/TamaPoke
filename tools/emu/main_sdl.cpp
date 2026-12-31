@@ -165,7 +165,7 @@ extern Link lan;
 void startLinkBattle();
 extern uint8_t playerPage;
 extern bool gymHard, pickOpen;
-extern uint8_t partyDetail;
+extern uint8_t partyDetail, boxDetail;
 extern bool boxOpen; extern uint8_t boxSwapFrom;
 extern bool btlNewBadge; extern uint32_t btlWinUntil;
 extern uint8_t pickTrainer, pickPage;
@@ -270,7 +270,10 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
   for (int i = 0; i < 2; i++) loop();          // pick up the sprite for the new species
   cardOpen = galleryOpen = clockOpen = kbOpen = false;
   menuOpen = partyOpen = partyPick = trainOpen = movePickOpen = false;
-  if (!strcmp(screen, "battle"))      { cardOpen = true; cardPage = 1; }
+  if (!strcmp(screen, "battle"))      {
+    if (iv < 0) { pet.ivHp = 31; pet.ivAtk = 24; pet.ivDef = 18; pet.ivSpe = 29; }
+    cardOpen = true; cardPage = 1;
+  }
   else if (!strcmp(screen, "profile")){ cardOpen = true; cardPage = 0; }
   else if (!strcmp(screen, "medals")) { cardOpen = true; cardPage = 3; }
   else if (!strcmp(screen, "progress")){cardOpen = true; cardPage = 4; }
@@ -391,14 +394,20 @@ static int shotMode(const char *screen, const char *out, int lvl, int iv, int de
     btlTrainGain = 8; btlTrainWhich = 2;
   }
   else if (!strcmp(screen, "pmon")) {
-    Pet t; t.dbgHatchAs(131,false); t.ivAtk=t.ivDef=t.ivSpe=t.ivHp=27;
+    Pet t; t.dbgHatchAs(131,false); t.ivAtk=24; t.ivDef=18; t.ivSpe=29; t.ivHp=31;
     t.ageMinutes=53UL*MINUTES_PER_LEVEL; t.relearnFromLevel();
     PartyMon m; m.dex=131; m.level=54; m.shiny=1;
-    m.ivAtk=m.ivDef=m.ivSpe=m.ivHp=27; m.trAtk=m.trDef=m.trSpe=40;
+    m.ivAtk=24; m.ivDef=18; m.ivSpe=29; m.ivHp=31; m.trAtk=m.trDef=m.trSpe=40;
     for(int k=0;k<MOVE_SLOTS;k++) m.moves[k]=t.moves[k];
     snprintf(m.nick,sizeof(m.nick),"NESSIE");
-    party.replaceAt(0,m);
+    party.replaceAt(0,m,"MIKE");
     partyOpen = true; partyDetail = 1;
+  }
+  else if (!strcmp(screen, "bmon")) {
+    PartyMon m = pet.makeWildCaughtMon(280, false);
+    m.ivAtk = 24; m.ivDef = 18; m.ivSpe = 29; m.ivHp = 31;
+    party.boxReplaceAt(0, m, "CHRIS");
+    partyOpen = true; boxOpen = true; boxDetail = 1;
   }
   else if (!strcmp(screen, "pick")) {
     static const int fill[]={9,25,143,94,131,3};

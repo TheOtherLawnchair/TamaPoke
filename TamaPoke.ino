@@ -45,7 +45,7 @@
 
 // Version del firmware. Subir este numero en cada release (y manifest.json para
 // el instalador web). Se muestra en la pantalla de ajustes y por serie al arrancar.
-#define FW_VERSION "4.1.3"
+#define FW_VERSION "4.1.4"
 #define PET_CRY_GAP_MS 6000  // minimum time between cries from petting
 
 Arduino_DataBus *bus = new Arduino_ESP32QSPI(
@@ -561,16 +561,20 @@ uint8_t btlMyAct = 0;        // host: our own action, latched until theirs lands
 // and still over UI_TAP_MIN -- it is irreversible, so it should be reachable
 // but never the thing you hit by aiming at the middle. The gap between them is
 // wider than before, not narrower.
-#define PDET_BTN_Y 336
-#define PDET_BTN_H 48
-#define PDET_L_X 70
-#define PDET_L_W 180
+// Compact, lowered detail-sheet action buttons (h=44 = UI_TAP_MIN, y=344..388,
+// bottom corners at r=217.8 and r=215.0, comfortably inside the r=225 safe bezel)
+// to open room for the single-line IV readout directly under the stat row.
+#define PDET_BTN_Y 344
+#define PDET_BTN_H 44
+#define PDET_L_X 80
+#define PDET_L_W 172
 #define PDET_R_X 266
-#define PDET_R_W 120
+#define PDET_R_W 116
 static_assert(PDET_L_X < 233 && 233 < PDET_L_X + PDET_L_W,
               "the panel centre must land on the sheet's PRIMARY button, not between the two");
 static_assert(PDET_R_X > PDET_L_X + PDET_L_W + 8,
               "the destructive button needs a real dead gap before it");
+uint32_t monSheetMsgUntil = 0;  // brief toast when tapping disabled Raise / Bring back
 
 uint8_t gymRegion = 0;
 uint8_t btlRegion = 0;
@@ -1845,7 +1849,7 @@ void onSwipeV(int dir) {
     boxOpen = false; boxSel = 0; return;
   }   // vertical backs out
   if (partyOpen) {
-    if (partyDetail) { partyDetail = 0; return; }
+    if (partyDetail) { partyDetail = 0; monSheetMsgUntil = 0; return; }
     if (partyPick) { partyPick = false; pet.endedKind = CER_NONE; }
     partyOpen = false;
     return;
@@ -1926,7 +1930,43 @@ void renderMonSheet(const PartyMon &m, bool fromBox) {
   char st[40];
   snprintf(st, sizeof(st), "ATK %u  DEF %u  SPD %u  HP %u",
            party.atkOf(m), party.defOf(m), party.speOf(m), party.vitOf(m));
-  uiTextFit(UIF_SMALL, CX, 308, st, UI_INK, 1, 380);
+  uiTextFit(UIF_SMALL, CX, 304, st, UI_INK, 1, 380);
+
+  // Compact single-line IV readout directly below stats in the exact same
+  // ATK / DEF / SPD / HP order plus rounded total % (color-coded on light bg).
+  {
+    const uint8_t ivs[4] = { m.ivAtk, m.ivDef, m.ivSpe, m.ivHp };
+    uint8_t pct = ivTotalPct(m.ivHp, m.ivAtk, m.ivDef, m.ivSpe);
+    char sNum[4][6], sPct[8];
+    for (int i = 0; i < 4; i++) snprintf(sNum[i], sizeof(sNum[i]), "%u", (unsigned)ivs[i]);
+    snprintf(sPct, sizeof(sPct), "%u%%", (unsigned)pct);
+    const char *pLbl = "IV ";
+    const char *pSep = " / ";
+    int wLbl = uiTextWidth(UIF_TINY, pLbl);
+    int wSep = uiTextWidth(UIF_TINY, pSep);
+    const int wGap = 14;
+    int wNum[4];
+    int totalW = wLbl + wGap + uiTextWidth(UIF_SMALL, sPct);
+    for (int i = 0; i < 4; i++) {
+      wNum[i] = uiTextWidth(UIF_SMALL, sNum[i]);
+      totalW += wNum[i];
+      if (i < 3) totalW += wSep;
+    }
+    int x = CX - totalW / 2;
+    const int iy = 330;
+    uiText(UIF_TINY, x, iy, pLbl, UI_TRACK_TEXT, 0);
+    x += wLbl;
+    for (int i = 0; i < 4; i++) {
+      uiText(UIF_SMALL, x, iy, sNum[i], ivColor565(ivs[i]), 0);
+      x += wNum[i];
+      if (i < 3) {
+        uiText(UIF_TINY, x, iy, pSep, UI_TRACK_TEXT, 0);
+        x += wSep;
+      }
+    }
+    x += wGap;
+    uiText(UIF_SMALL, x, iy, sPct, ivPctColor565(pct), 0);
+  }
 
   bool boxLocked = fromBox && boxDetail && party.boxIsLocked(boxDetail - 1);
   bool isWildMon = fromBox && m.isWildUntrained();
@@ -1947,12 +1987,15 @@ void renderMonSheet(const PartyMon &m, bool fromBox) {
   uiTextFit(UIF_SMALL, PDET_R_X + PDET_R_W / 2, PDET_BTN_Y + PDET_BTN_H / 2 + 7,
             T(S_RELEASE_BTN), boxLocked ? 0x8410 : UI_WHITE, 1, PDET_R_W - 8);
 
+  // Static "Only while an egg waits" hint is removed from resting state; show
+  // it only as brief tap feedback when the user taps the dimmed Raise/Revive button.
   if (boxLocked) {
-    uiTextFit(UIF_TINY, CX, PDET_BTN_Y - 8, T(S_TRADE_LOCK), UI_BAR_WARN, 1, 340);
-  } else if (!leftOk) {
-    uiTextFit(UIF_TINY, CX, PDET_BTN_Y - 8, T(S_REVIVE_EGG), UI_BAR_WARN, 1, 340);
+    uiTextFit(UIF_TINY, CX, 412, T(S_TRADE_LOCK), UI_BAR_WARN, 1, 250);
+  } else if (millis() < monSheetMsgUntil) {
+    uiTextFit(UIF_TINY, CX, 412, T(S_REVIVE_EGG), UI_BAR_WARN, 1, 250);
+  } else {
+    uiText(UIF_SMALL, CX, 418, T(S_BACK), UI_TRACK_TEXT, 1);
   }
-  uiText(UIF_SMALL, CX, 418, T(S_BACK), UI_TRACK_TEXT, 1);
 
   // Asked before it happens, because nothing gets this creature back: it is not
   // a farewell, it does not join anything, and there is no undo.
@@ -2098,10 +2141,15 @@ void partyTap(int16_t x, int16_t y) {
     // or a miss on YES would fall through to the move rows underneath it.
     if (releaseConfirm) { monSheetConfirmTap(x, y, false); return; }
     if (monSheetBtn(x, y, true)) {           // BRING BACK
-      if (!pet.isEgg() || pet.awaitingStarter()) { sfxPlay(SFX_DENY); return; }
+      if (!pet.isEgg() || pet.awaitingStarter()) {
+        monSheetMsgUntil = millis() + 2500;
+        sfxPlay(SFX_DENY);
+        return;
+      }
       pet.reviveFrom(party.slots[partyDetail - 1], party.slotOtAt(partyDetail - 1));
       party.releaseAt(partyDetail - 1);      // it is alive now, not banked
       partyDetail = 0;
+      monSheetMsgUntil = 0;
       boxSwapFrom = 0;
       partyOpen = false;
       sfxPlay(SFX_HATCH);
@@ -2254,7 +2302,7 @@ void onSwipe(int dir) {
     return;
   }
   if (partyOpen) {
-    if (partyDetail) { partyDetail = 0; return; }
+    if (partyDetail) { partyDetail = 0; monSheetMsgUntil = 0; return; }
     if (partyPick) { partyPick = false; pet.endedKind = CER_NONE; }
     partyOpen = false;
     return;
@@ -5892,9 +5940,9 @@ void renderCardStats() {
   else snprintf(ty, sizeof(ty), "%s/%s", typeName(de.type1), typeName(de.type2));
   uiText(UIF_SMALL, CX, 124, ty, de.accent, 1);
 
-  // Hexagon radar of all six combat stats, HP at the top and clockwise from
-  // there like the games' summary screen. 300 is the scale cap: a typical
-  // creature sits at 100-250, and a stat above it just touches the rim.
+  // Hexagon radar shifted left (hx=152, hy=252, hr=56) to open room for the
+  // vertical IV column on the right while keeping S.ATK/S.DEF labels well inside
+  // the 466x466 circular bezel (leftmost edge x~58 -> r~182 << 225).
   struct Spoke { const char *label; uint16_t val; uint8_t iv; };
   const Spoke sp[6] = {
     {T(S_STAT_VIT), pet.vitStat(), pet.ivHp},
@@ -5904,7 +5952,7 @@ void renderCardStats() {
     {"S.DEF",       pet.spdStat(), pet.ivDef},   // special reuses the physical IV
     {"S.ATK",       pet.spaStat(), pet.ivAtk},
   };
-  const int hx = CX, hy = 250, hr = 66;
+  const int hx = 152, hy = 252, hr = 56;
   float ca[6], sa[6];
   for (int i = 0; i < 6; i++) {
     float a = -1.5708f + i * 1.0472f;
@@ -5921,7 +5969,7 @@ void renderCardStats() {
   // tint = the accent half-mixed into the page colour, so the shape reads as
   // see-through (RGB565 has no alpha, so blend per channel)
   const uint16_t acc = DEX_TBL[pet.speciesId].accent;
-  const uint16_t pg = gNight ? UI_BG_NIGHT : UI_BG_DAY;
+  const uint16_t pg = UI_BG_DAY;
   const uint16_t fillc = (uint16_t)((((acc >> 11) + (pg >> 11)) / 2) << 11 |
                                     ((((acc >> 5) & 63) + ((pg >> 5) & 63)) / 2) << 5 |
                                     (((acc & 31) + (pg & 31)) / 2));
@@ -5944,15 +5992,37 @@ void renderCardStats() {
     int j = (i + 1) % 6;
     gfx->drawLine(px[i], py[i], px[j], py[j], acc);
   }
-  // label over value at each vertex; a perfect IV colours the value
+  // label over value at each vertex; high-contrast IV color on the stat figure
   for (int i = 0; i < 6; i++) {
     char num[8];
     snprintf(num, sizeof(num), "%u", sp[i].val);
     bool vert = (i == 0 || i == 3);                   // top and bottom sit closer in
-    int cx = hx + (int)(ca[i] * (hr + 38)), cy = hy + (int)(sa[i] * (hr + (vert ? 26 : 18)));
-    uiText(UIF_SMALL, cx, cy - 2, sp[i].label, UI_INK, 1);
-    uiText(UIF_SMALL, cx, cy + 20, num, sp[i].iv >= 31 ? UI_BAR_WARN : UI_TRACK_TEXT, 1);
+    int cx = hx + (int)(ca[i] * (hr + 31)), cy = hy + (int)(sa[i] * (hr + (vert ? 23 : 16)));
+    uiText(UIF_TINY, cx, cy - 2, sp[i].label, UI_INK, 1);
+    uiText(UIF_TINY, cx, cy + 16, num, sp[i].iv >= 31 ? IV_COL_PERFECT : UI_TRACK_TEXT, 1);
   }
+
+  // Right-hand vertical IV column (x=286..408, y=166..338; max corner r=204 << 225)
+  const int ivX = 286, ivY = 166, ivW = 122, ivH = 172;
+  gfx->fillRoundRect(ivX, ivY, ivW, ivH, 10, UI_WHITE);
+  gfx->drawRoundRect(ivX, ivY, ivW, ivH, 10, UI_TRACK_TEXT);
+  uiText(UIF_SMALL, ivX + ivW / 2, ivY + 23, "IVs", UI_INK, 1);
+  gfx->drawLine(ivX + 12, ivY + 31, ivX + ivW - 12, ivY + 31, UI_TRACK_TEXT);
+
+  const char *ivLbl[4] = { "HP", "ATK", "DEF", "SPD" };
+  const uint8_t ivVal[4] = { pet.ivHp, pet.ivAtk, pet.ivDef, pet.ivSpe };
+  for (int i = 0; i < 4; i++) {
+    int ry = ivY + 52 + i * 25;
+    char vbuf[6];
+    snprintf(vbuf, sizeof(vbuf), "%u", (unsigned)ivVal[i]);
+    uiText(UIF_TINY, ivX + 14, ry, ivLbl[i], UI_INK, 0);
+    uiText(UIF_SMALL, ivX + ivW - 14, ry, vbuf, ivColor565(ivVal[i]), 2);
+  }
+  gfx->drawLine(ivX + 12, ivY + 137, ivX + ivW - 12, ivY + 137, UI_TRACK_TEXT);
+  uint8_t pct = ivTotalPct(pet.ivHp, pet.ivAtk, pet.ivDef, pet.ivSpe);
+  char pbuf[8];
+  snprintf(pbuf, sizeof(pbuf), "%u%%", (unsigned)pct);
+  uiText(UIF_SMALL, ivX + ivW / 2, ivY + 161, pbuf, ivPctColor565(pct), 1);
 }
 
 // Draws one move as a row: name, its type in the type's own colour, and either
@@ -8941,11 +9011,16 @@ void boxTap(int16_t x, int16_t y) {
       if (party.boxIsLocked(boxDetail - 1)) { sfxPlay(SFX_DENY); return; }
       const PartyMon &bm = party.box[boxDetail - 1];
       if (bm.isWildUntrained()) {
-        if (!pet.isEgg() || pet.awaitingStarter()) { sfxPlay(SFX_DENY); return; }
+        if (!pet.isEgg() || pet.awaitingStarter()) {
+          monSheetMsgUntil = millis() + 2500;
+          sfxPlay(SFX_DENY);
+          return;
+        }
         if (pet.raiseFromBox(bm, party.boxOtAt(boxDetail - 1))) {
           party.boxReleaseAt(boxDetail - 1);
           party.boxCompact();
           boxDetail = 0;
+          monSheetMsgUntil = 0;
           boxOpen = false;
           partyOpen = false;
           audioCry(pet.speciesId);
@@ -8979,6 +9054,7 @@ void boxTap(int16_t x, int16_t y) {
     }
     boxDetail = 0;                          // anywhere else backs out
     releaseConfirm = false;
+    monSheetMsgUntil = 0;
     sfxPlay(SFX_TAP);
     return;
   }
