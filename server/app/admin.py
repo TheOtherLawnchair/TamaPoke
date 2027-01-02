@@ -59,7 +59,7 @@ class TradeCancelReq(BaseModel):
     tradeId: str = Field(..., min_length=1, max_length=32)
 
 
-ADMIN_HTML = """<!DOCTYPE html>
+ADMIN_HTML = r"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>TamaPoke Relay Admin</title>
@@ -95,8 +95,8 @@ ADMIN_HTML = """<!DOCTYPE html>
   <div class="row" style="justify-content:space-between">
     <div><h1>TamaPoke Relay Admin</h1><p class="sub">Group, member, passcode &amp; raid controls for your self-hosted server</p></div>
     <div id="topActions" style="display:none" class="row">
-      <button class="ghost" onclick="loadState()">Refresh</button>
-      <button class="ghost" onclick="logout()">Sign Out</button>
+      <button class="ghost" id="btnRefresh">Refresh</button>
+      <button class="ghost" id="btnLogout">Sign Out</button>
     </div>
   </div>
   <div id="msg" class="msg"></div>
@@ -104,115 +104,188 @@ ADMIN_HTML = """<!DOCTYPE html>
     <h2>Admin Sign In</h2>
     <p class="muted">Enter the <code>TAMAPOKE_ADMIN_KEY</code> configured in your Dockge stack.</p>
     <div class="row">
-      <input id="keyInput" type="password" placeholder="Admin key" style="min-width:240px" onkeydown="if(event.key==='Enter')login()">
-      <label class="muted"><input type="checkbox" onclick="document.getElementById('keyInput').type=this.checked?'text':'password'"> Show</label>
-      <button class="ok" onclick="login()">Unlock</button>
+      <input id="keyInput" type="password" placeholder="Admin key" style="min-width:240px">
+      <label class="muted"><input id="chkShowKey" type="checkbox"> Show</label>
+      <button class="ok" id="btnLogin">Unlock</button>
     </div>
   </div>
   <div id="app" style="display:none"></div>
 </div>
 <script>
-const K='tamapoke_admin_key';
-function getKey(){return sessionStorage.getItem(K)||'';}
-function flash(text,ok=true){const m=document.getElementById('msg');m.className='msg '+(ok?'ok':'bad');m.textContent=text;}
-function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
-function ago(ts){if(!ts)return'-';const d=Math.max(0,Math.floor(Date.now()/1000-ts));if(d<60)return d+'s ago';if(d<3600)return Math.floor(d/60)+'m ago';if(d<86400)return Math.floor(d/3600)+'h ago';return Math.floor(d/86400)+'d ago';}
-async function api(path,method='GET',body=null){
-  const opts={method,headers:{'X-Admin-Key':getKey()}};
-  if(body){opts.headers['Content-Type']='application/json';opts.body=JSON.stringify(body);}
-  const r=await fetch(path,opts);
-  const data=await r.json().catch(()=>({}));
-  if(!r.ok)throw new Error(data.detail||('HTTP '+r.status));
+const K = 'tamapoke_admin_key';
+function getKey() { return sessionStorage.getItem(K) || ''; }
+function flash(text, ok = true) {
+  const m = document.getElementById('msg');
+  m.className = 'msg ' + (ok ? 'ok' : 'bad');
+  m.textContent = text;
+}
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function ago(ts) {
+  if (!ts) return '-';
+  const d = Math.max(0, Math.floor(Date.now() / 1000 - ts));
+  if (d < 60) return d + 's ago';
+  if (d < 3600) return Math.floor(d / 60) + 'm ago';
+  if (d < 86400) return Math.floor(d / 3600) + 'h ago';
+  return Math.floor(d / 86400) + 'd ago';
+}
+async function api(path, method = 'GET', body = null) {
+  const opts = { method, headers: { 'X-Admin-Key': getKey() } };
+  if (body) {
+    opts.headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify(body);
+  }
+  const r = await fetch(path, opts);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.detail || ('HTTP ' + r.status));
   return data;
 }
-async function login(){
-  const k=document.getElementById('keyInput').value.trim();
-  if(!k)return;
-  sessionStorage.setItem(K,k);
+async function login() {
+  const k = document.getElementById('keyInput').value.trim();
+  if (!k) { flash('Enter your admin key first', false); return; }
+  sessionStorage.setItem(K, k);
   await loadState();
 }
-function logout(){
+function logout() {
   sessionStorage.removeItem(K);
-  document.getElementById('app').style.display='none';
-  document.getElementById('topActions').style.display='none';
-  document.getElementById('loginCard').style.display='block';
+  document.getElementById('app').style.display = 'none';
+  document.getElementById('topActions').style.display = 'none';
+  document.getElementById('loginCard').style.display = 'block';
 }
-async function act(path,body,okMsg){
-  try{await api(path,'POST',body);flash(okMsg,true);await loadState();}
-  catch(e){flash(e.message,false);}
-}
-async function setPass(g){
-  const pw=prompt('New passcode for group "'+g+'" (1-32 chars):');
-  if(!pw||!pw.trim())return;
-  await act('/admin/api/group/passcode',{groupCode:g,passcode:pw.trim()},'Updated passcode for '+g);
-}
-async function loadState(){
-  try{
-    const d=await api('/admin/api/overview');
-    document.getElementById('loginCard').style.display='none';
-    document.getElementById('topActions').style.display='flex';
-    const app=document.getElementById('app');
-    app.style.display='block';
-    let html='';
-    if(d.staticGroups.length){
-      html+='<div class="card"><h2>Pinned Groups (Dockge Env)</h2><p class="muted">Controlled by <code>TAMAPOKE_STATIC_GROUPS</code>: '+d.staticGroups.map(g=>'<span class="pill env">'+esc(g)+'</span>').join(' ')+'</p></div>';
-    }
-    if(!d.groups.length){
-      html+='<div class="card"><p class="muted">No groups in SQLite yet. Once a board syncs, it will appear here.</p></div>';
-    }
-    for(const g of d.groups){
-      html+='<div class="card"><div class="row" style="justify-content:space-between"><div><h2>'+esc(g.groupCode)+' '+(g.pinned?'<span class="pill env">PINNED IN DOCKGE</span>':'<span class="pill">SQLITE AUTH</span>')+'</h2></div><div class="row">';
-      if(!g.pinned) html+='<button class="ghost" onclick="setPass('+JSON.stringify(g.groupCode)+')">Change Passcode</button>';
-      html+='<button class="ghost" onclick="if(confirm(\'Reroll current weekend Raid Boss for '+esc(g.groupCode)+'?\'))act(\'/admin/api/raid/reroll\',{groupCode:'+JSON.stringify(g.groupCode)+'},\'Rerolled Raid Boss\')">Reroll Raid Boss</button>';
-      html+='<button class="bad" onclick="if(confirm(\'Delete group '+esc(g.groupCode)+' and ALL its members/raids/trades?\'))act(\'/admin/api/group/delete\',{groupCode:'+JSON.stringify(g.groupCode)+'},\'Deleted group\')">Delete Group</button>';
-      html+='</div></div>';
-      html+='<h3 style="margin:12px 0 4px;font-size:.95rem">Members ('+g.members.length+')</h3>';
-      if(g.members.length){
-        html+='<table><tr><th>Trainer</th><th>Device</th><th>Active</th><th>Dex / Streak</th><th>Last Sync</th><th></th></tr>';
-        for(const m of g.members){
-          html+='<tr><td><b>'+esc(m.trainerName)+'</b></td><td class="mono">'+esc(m.deviceId)+'</td><td>'+(m.isEgg?'Egg':'#'+m.speciesId+' Lv.'+m.level+(m.shiny?' ★':''))+'</td><td>'+m.dexCount+' / '+m.streak+'d</td><td>'+ago(m.lastSyncTs)+'</td><td><button class="bad" onclick="if(confirm(\'Kick '+esc(m.trainerName)+'?\'))act(\'/admin/api/member/kick\',{groupCode:'+JSON.stringify(g.groupCode)+',deviceId:'+JSON.stringify(m.deviceId)+'},\'Kicked '+esc(m.trainerName)+'\')">Kick</button></td></tr>';
-        }
-        html+='</table>';
-      } else html+='<p class="muted">No members yet.</p>';
-      if(g.raid){
-        const r=g.raid;
-        const pct=r.maxHp>0?Math.round(100*r.curHp/r.maxHp):0;
-        html+='<h3 style="margin:14px 0 4px;font-size:.95rem">Weekend Raid <span class="pill live">'+esc(r.weekendKey)+'</span> — '+esc(r.bossName)+' (#'+r.bossDex+')</h3>';
-        html+='<div class="muted">HP: <b>'+r.curHp+' / '+r.maxHp+'</b> ('+pct+'%)'+(r.curHp===0?' · DEFEATED by '+esc(r.finisherName):'')+'</div>';
-        html+='<div class="hpbar"><div class="hpfill" style="width:'+pct+'%"></div></div>';
-        if(r.damage.length){
-          html+='<table><tr><th>Trainer</th><th>Damage</th><th>Attempts</th><th>Claimed</th><th></th></tr>';
-          for(const row of r.damage){
-            html+='<tr><td>'+esc(row.trainerName)+'</td><td>'+row.damage+'</td><td>'+row.attemptsUsed+'/2</td><td>'+(row.claimed?'Yes':'No')+'</td><td><button class="ghost" onclick="act(\'/admin/api/raid/reset-member\',{groupCode:'+JSON.stringify(g.groupCode)+',weekendKey:'+JSON.stringify(r.weekendKey)+',deviceId:'+JSON.stringify(row.deviceId)+'},\'Reset attempts for '+esc(row.trainerName)+'\')">Reset Cooldown</button></td></tr>';
-          }
-          html+='</table>';
-        }
-      }
-      if(g.trades.length){
-        html+='<h3 style="margin:14px 0 4px;font-size:.95rem">Active Trades ('+g.trades.length+')</h3><table><tr><th>ID</th><th>From → To</th><th>Status</th><th></th></tr>';
-        for(const t of g.trades){
-          html+='<tr><td class="mono">'+esc(t.id)+'</td><td>'+esc(t.fromName)+' → '+esc(t.toName)+'</td><td>'+esc(t.status)+'</td><td><button class="bad" onclick="act(\'/admin/api/trade/cancel\',{tradeId:'+JSON.stringify(t.id)+'},\'Canceled trade\')">Cancel</button></td></tr>';
-        }
-        html+='</table>';
-      }
-      html+='</div>';
-    }
-    html+='<div class="card"><h2>Recent 403 Auth Failures</h2>';
-    if(d.recentAuthFailures.length){
-      html+='<table><tr><th>When</th><th>Group Sent</th><th>Matched</th><th>Trainer</th><th>Device</th><th>Reason</th></tr>';
-      for(const f of d.recentAuthFailures){
-        html+='<tr><td>'+ago(f.ts)+'</td><td class="mono">'+esc(f.groupCode)+'</td><td class="mono">'+esc(f.canonicalGroup)+'</td><td>'+esc(f.trainerName)+'</td><td class="mono">'+esc(f.deviceId)+'</td><td>'+esc(f.reason)+'</td></tr>';
-      }
-      html+='</table>';
-    } else html+='<p class="muted">None recorded since container start.</p>';
-    html+='</div>';
-    app.innerHTML=html;
-  }catch(e){
-    logout();
-    flash(e.message,false);
+async function act(path, body, okMsg) {
+  try {
+    await api(path, 'POST', body);
+    flash(okMsg, true);
+    await loadState();
+  } catch (e) {
+    flash(e.message, false);
   }
 }
-if(getKey())loadState();
+async function loadState() {
+  try {
+    const d = await api('/admin/api/overview');
+    document.getElementById('loginCard').style.display = 'none';
+    document.getElementById('topActions').style.display = 'flex';
+    const app = document.getElementById('app');
+    app.style.display = 'block';
+    let html = '';
+    if (d.staticGroups.length) {
+      html += '<div class="card"><h2>Pinned Groups (Dockge Env)</h2><p class="muted">Controlled by <code>TAMAPOKE_STATIC_GROUPS</code>: '
+        + d.staticGroups.map(g => '<span class="pill env">' + esc(g) + '</span>').join(' ') + '</p></div>';
+    }
+    if (!d.groups.length) {
+      html += '<div class="card"><p class="muted">No groups in SQLite yet. Once a board syncs, it will appear here.</p></div>';
+    }
+    for (const g of d.groups) {
+      const gc = esc(g.groupCode);
+      html += '<div class="card"><div class="row" style="justify-content:space-between"><div><h2>'
+        + gc + ' ' + (g.pinned ? '<span class="pill env">PINNED IN DOCKGE</span>' : '<span class="pill">SQLITE AUTH</span>')
+        + '</h2></div><div class="row">';
+      if (!g.pinned) {
+        html += '<button class="ghost" data-act="setpass" data-group="' + gc + '">Change Passcode</button>';
+      }
+      html += '<button class="ghost" data-act="reroll" data-group="' + gc + '">Reroll Raid Boss</button>';
+      html += '<button class="bad" data-act="delgroup" data-group="' + gc + '">Delete Group</button>';
+      html += '</div></div>';
+      html += '<h3 style="margin:12px 0 4px;font-size:.95rem">Members (' + g.members.length + ')</h3>';
+      if (g.members.length) {
+        html += '<table><tr><th>Trainer</th><th>Device</th><th>Active</th><th>Dex / Streak</th><th>Last Sync</th><th></th></tr>';
+        for (const m of g.members) {
+          html += '<tr><td><b>' + esc(m.trainerName) + '</b></td><td class="mono">' + esc(m.deviceId)
+            + '</td><td>' + (m.isEgg ? 'Egg' : '#' + m.speciesId + ' Lv.' + m.level + (m.shiny ? ' &#9733;' : ''))
+            + '</td><td>' + m.dexCount + ' / ' + m.streak + 'd</td><td>' + ago(m.lastSyncTs)
+            + '</td><td><button class="bad" data-act="kick" data-group="' + gc + '" data-dev="' + esc(m.deviceId)
+            + '" data-name="' + esc(m.trainerName) + '">Kick</button></td></tr>';
+        }
+        html += '</table>';
+      } else {
+        html += '<p class="muted">No members yet.</p>';
+      }
+      if (g.raid) {
+        const r = g.raid;
+        const pct = r.maxHp > 0 ? Math.round(100 * r.curHp / r.maxHp) : 0;
+        html += '<h3 style="margin:14px 0 4px;font-size:.95rem">Weekend Raid <span class="pill live">' + esc(r.weekendKey)
+          + '</span> &mdash; ' + esc(r.bossName) + ' (#' + r.bossDex + ')</h3>';
+        html += '<div class="muted">HP: <b>' + r.curHp + ' / ' + r.maxHp + '</b> (' + pct + '%)'
+          + (r.curHp === 0 ? ' &middot; DEFEATED by ' + esc(r.finisherName) : '') + '</div>';
+        html += '<div class="hpbar"><div class="hpfill" style="width:' + pct + '%"></div></div>';
+        if (r.damage.length) {
+          html += '<table><tr><th>Trainer</th><th>Damage</th><th>Attempts</th><th>Claimed</th><th></th></tr>';
+          for (const row of r.damage) {
+            html += '<tr><td>' + esc(row.trainerName) + '</td><td>' + row.damage + '</td><td>' + row.attemptsUsed + '/2</td><td>'
+              + (row.claimed ? 'Yes' : 'No') + '</td><td><button class="ghost" data-act="resetraid" data-group="' + gc
+              + '" data-wk="' + esc(r.weekendKey) + '" data-dev="' + esc(row.deviceId)
+              + '" data-name="' + esc(row.trainerName) + '">Reset Cooldown</button></td></tr>';
+          }
+          html += '</table>';
+        }
+      }
+      if (g.trades.length) {
+        html += '<h3 style="margin:14px 0 4px;font-size:.95rem">Active Trades (' + g.trades.length + ')</h3><table><tr><th>ID</th><th>From &rarr; To</th><th>Status</th><th></th></tr>';
+        for (const t of g.trades) {
+          html += '<tr><td class="mono">' + esc(t.id) + '</td><td>' + esc(t.fromName) + ' &rarr; ' + esc(t.toName)
+            + '</td><td>' + esc(t.status) + '</td><td><button class="bad" data-act="canceltrade" data-trade="' + esc(t.id)
+            + '">Cancel</button></td></tr>';
+        }
+        html += '</table>';
+      }
+      html += '</div>';
+    }
+    html += '<div class="card"><h2>Recent 403 Auth Failures</h2>';
+    if (d.recentAuthFailures.length) {
+      html += '<table><tr><th>When</th><th>Group Sent</th><th>Matched</th><th>Trainer</th><th>Device</th><th>Reason</th></tr>';
+      for (const f of d.recentAuthFailures) {
+        html += '<tr><td>' + ago(f.ts) + '</td><td class="mono">' + esc(f.groupCode) + '</td><td class="mono">'
+          + esc(f.canonicalGroup) + '</td><td>' + esc(f.trainerName) + '</td><td class="mono">' + esc(f.deviceId)
+          + '</td><td>' + esc(f.reason) + '</td></tr>';
+      }
+      html += '</table>';
+    } else {
+      html += '<p class="muted">None recorded since container start.</p>';
+    }
+    html += '</div>';
+    app.innerHTML = html;
+  } catch (e) {
+    logout();
+    flash(e.message, false);
+  }
+}
+
+document.getElementById('btnLogin').addEventListener('click', login);
+document.getElementById('btnRefresh').addEventListener('click', loadState);
+document.getElementById('btnLogout').addEventListener('click', logout);
+document.getElementById('keyInput').addEventListener('keydown', e => { if (e.key === 'Enter') login(); });
+document.getElementById('chkShowKey').addEventListener('change', e => {
+  document.getElementById('keyInput').type = e.target.checked ? 'text' : 'password';
+});
+document.getElementById('app').addEventListener('click', async e => {
+  const b = e.target.closest('button[data-act]');
+  if (!b) return;
+  const a = b.dataset.act;
+  const g = b.dataset.group;
+  if (a === 'setpass') {
+    const pw = prompt('New passcode for group "' + g + '" (1-32 chars):');
+    if (pw && pw.trim()) await act('/admin/api/group/passcode', { groupCode: g, passcode: pw.trim() }, 'Updated passcode for ' + g);
+  } else if (a === 'reroll') {
+    if (confirm('Reroll current weekend Raid Boss for "' + g + '"?')) {
+      await act('/admin/api/raid/reroll', { groupCode: g }, 'Rerolled Raid Boss');
+    }
+  } else if (a === 'delgroup') {
+    if (confirm('Delete group "' + g + '" and ALL its members/raids/trades?')) {
+      await act('/admin/api/group/delete', { groupCode: g }, 'Deleted group ' + g);
+    }
+  } else if (a === 'kick') {
+    if (confirm('Kick ' + b.dataset.name + ' from "' + g + '"?')) {
+      await act('/admin/api/member/kick', { groupCode: g, deviceId: b.dataset.dev }, 'Kicked ' + b.dataset.name);
+    }
+  } else if (a === 'resetraid') {
+    await act('/admin/api/raid/reset-member', { groupCode: g, weekendKey: b.dataset.wk, deviceId: b.dataset.dev }, 'Reset attempts for ' + b.dataset.name);
+  } else if (a === 'canceltrade') {
+    await act('/admin/api/trade/cancel', { tradeId: b.dataset.trade }, 'Canceled trade');
+  }
+});
+if (getKey()) loadState();
 </script></body></html>
 """
 
