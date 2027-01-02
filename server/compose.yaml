@@ -12,6 +12,8 @@ services:
       # Optional: pin permanent group passcode(s) in compose.yaml (overrides SQLite hash)
       # Format: "GroupCode=Passcode" or semicolon-separated "Group1=Pass1;Group2=Pass2"
       # - TAMAPOKE_STATIC_GROUPS=BROS=your-secret-passcode
+      # Optional: enable the /admin web dashboard for host management (members, passcodes, raids)
+      # - TAMAPOKE_ADMIN_KEY=choose-a-strong-admin-password
       # Optional: advertise an OTA manifest URL / latest version in /sync
       # - TAMAPOKE_OTA_VERSION=4.1.5
       # Optional: set to 1 ONLY for local dev testing of Weekend Raids off-weekend

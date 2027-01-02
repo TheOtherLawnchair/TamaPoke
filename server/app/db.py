@@ -171,12 +171,27 @@ def _parse_static_groups(raw: str) -> Dict[str, str]:
     return out
 
 
+def _resolve_static_group(group_code: str) -> Optional[Tuple[str, str]]:
+    """Return (canonical_group_code, expected_passcode) if group_code matches a static env group."""
+    static_groups = _parse_static_groups(os.environ.get("TAMAPOKE_STATIC_GROUPS", ""))
+    if not static_groups:
+        return None
+    if group_code in static_groups:
+        return group_code, static_groups[group_code]
+    low = group_code.lower()
+    for code, pw in static_groups.items():
+        if code.lower() == low:
+            return code, pw
+    return None
+
+
 class RelayDB:
     def __init__(self, db_path: str):
         parent = os.path.dirname(os.path.abspath(db_path))
         if parent:
             os.makedirs(parent, exist_ok=True)
         self.db_path = db_path
+        self.recent_auth_failures: List[Dict[str, Any]] = []
         with self._connect() as conn:
             conn.executescript(SCHEMA)
 
@@ -189,25 +204,30 @@ class RelayDB:
 
     def authenticate_or_create_group(
         self, conn: sqlite3.Connection, group_code: str, passcode: str
-    ) -> bool:
-        static_groups = _parse_static_groups(os.environ.get("TAMAPOKE_STATIC_GROUPS", ""))
-        if group_code in static_groups:
-            expected = static_groups[group_code]
-            if not hmac.compare_digest(passcode.encode("utf-8"), expected.encode("utf-8")):
-                return False
+    ) -> Tuple[bool, str, str]:
+        """Return (ok, canonical_group_code, reason_if_failed)."""
+        static_match = _resolve_static_group(group_code)
+        if static_match is not None:
+            canon_code, expected = static_match
+            clean_pw = passcode.strip()
+            if not (
+                hmac.compare_digest(passcode.encode("utf-8"), expected.encode("utf-8"))
+                or hmac.compare_digest(clean_pw.encode("utf-8"), expected.encode("utf-8"))
+            ):
+                return False, canon_code, "static_passcode_mismatch"
             # Keep groups table row present for consistency
             row = conn.execute(
                 "SELECT 1 FROM groups WHERE group_code = ?",
-                (group_code,),
+                (canon_code,),
             ).fetchone()
             if row is None:
                 salt = secrets.token_hex(16)
                 h = _hash_passcode(expected, salt)
                 conn.execute(
                     "INSERT INTO groups (group_code, pass_salt, pass_hash, created_at) VALUES (?, ?, ?, ?)",
-                    (group_code, salt, h, int(time.time())),
+                    (canon_code, salt, h, int(time.time())),
                 )
-            return True
+            return True, canon_code, ""
 
         row = conn.execute(
             "SELECT pass_salt, pass_hash FROM groups WHERE group_code = ?",
@@ -220,9 +240,11 @@ class RelayDB:
                 "INSERT INTO groups (group_code, pass_salt, pass_hash, created_at) VALUES (?, ?, ?, ?)",
                 (group_code, salt, h, int(time.time())),
             )
-            return True
+            return True, group_code, ""
         got = _hash_passcode(passcode, row["pass_salt"])
-        return hmac.compare_digest(got, row["pass_hash"])
+        if hmac.compare_digest(got, row["pass_hash"]):
+            return True, group_code, ""
+        return False, group_code, "db_passcode_mismatch"
 
     def _mark_event_once(
         self,
@@ -296,9 +318,30 @@ class RelayDB:
         conn = self._connect()
         try:
             conn.execute("BEGIN IMMEDIATE")
-            if not self.authenticate_or_create_group(conn, group_code, passcode):
+            ok_auth, canon_code, fail_reason = self.authenticate_or_create_group(
+                conn, group_code, passcode
+            )
+            if not ok_auth:
                 conn.execute("ROLLBACK")
+                self.recent_auth_failures.insert(
+                    0,
+                    {
+                        "ts": now_ts,
+                        "groupCode": group_code,
+                        "canonicalGroup": canon_code,
+                        "deviceId": device_id,
+                        "trainerName": trainer_name,
+                        "reason": fail_reason,
+                    },
+                )
+                del self.recent_auth_failures[15:]
+                print(
+                    f"[tamapoke-relay] 403 Forbidden: group={group_code!r} "
+                    f"device={device_id!r} trainer={trainer_name!r} reason={fail_reason}",
+                    flush=True,
+                )
                 return 403, {"detail": "Invalid group passcode"}
+            group_code = canon_code
 
             # 1. Upsert caller's trainer snapshot
             snap = payload.get("snapshot") or {}

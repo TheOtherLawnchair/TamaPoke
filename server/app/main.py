@@ -8,7 +8,8 @@ from typing import Any, Dict, List, Optional
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from .db import RelayDB
+from .admin import build_admin_router
+from .db import RelayDB, _parse_static_groups
 
 
 class SyncRequest(BaseModel):
@@ -25,8 +26,15 @@ class SyncRequest(BaseModel):
 def create_app(db_path: Optional[str] = None) -> FastAPI:
     path = db_path or os.environ.get("TAMAPOKE_DB", "./data/tamapoke.db")
     db = RelayDB(path)
-    app = FastAPI(title="TamaPoke Private-Group Relay", version="1.0.0")
+    app = FastAPI(title="TamaPoke Private-Group Relay", version="1.1.0")
     app.state.db = db
+    app.include_router(build_admin_router(db))
+    static_names = sorted(_parse_static_groups(os.environ.get("TAMAPOKE_STATIC_GROUPS", "")).keys())
+    admin_on = bool(os.environ.get("TAMAPOKE_ADMIN_KEY", "").strip())
+    print(
+        f"[tamapoke-relay] ready db={path} static_groups={static_names} admin={'enabled' if admin_on else 'disabled'}",
+        flush=True,
+    )
 
     @app.get("/health")
     def health() -> Dict[str, Any]:

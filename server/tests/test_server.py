@@ -321,3 +321,53 @@ def test_static_group_passcode_override(client, monkeypatch):
     # Non-pinned groups still use normal SQLite first-sync auth
     assert _sync(client, "DYNAMIC", "dyn1", "devD", "PAT", ts + 25).status_code == 200
     assert _sync(client, "DYNAMIC", "wrong", "devE", "SAM", ts + 30).status_code == 403
+
+    # Case-insensitive canonicalization for pinned groups ("test squad" -> "Test Squad")
+    r_ci = _sync(client, "test squad", "pinnedpw", "devF", "CHRIS", ts + 35)
+    assert r_ci.status_code == 200
+    assert "devF" in [m["deviceId"] for m in r_ci.json()["members"]]
+    assert "devB" in [m["deviceId"] for m in r_ci.json()["members"]]
+
+
+def test_admin_panel_and_controls(client, monkeypatch):
+    ts = _sat_noon_ts()
+    # Disabled (404) when TAMAPOKE_ADMIN_KEY is not set
+    monkeypatch.delenv("TAMAPOKE_ADMIN_KEY", raising=False)
+    assert client.get("/admin").status_code == 404
+    assert client.get("/admin/api/overview").status_code == 404
+
+    # Enable admin key
+    monkeypatch.setenv("TAMAPOKE_ADMIN_KEY", "super-admin-secret")
+    assert client.get("/admin").status_code == 200
+    assert client.get("/admin/api/overview").status_code == 401
+    assert client.get("/admin/api/overview", headers={"X-Admin-Key": "wrong"}).status_code == 401
+
+    # Seed group + 2 members + 1 auth failure
+    assert _sync(client, "ADM", "oldpw", "dev1", "SEAN", ts).status_code == 200
+    assert _sync(client, "ADM", "oldpw", "dev2", "NEPHEW", ts + 5).status_code == 200
+    assert _sync(client, "ADM", "badpw", "dev3", "GUEST", ts + 10).status_code == 403
+
+    hdr = {"X-Admin-Key": "super-admin-secret"}
+    ov = client.get("/admin/api/overview", headers=hdr)
+    assert ov.status_code == 200
+    data = ov.json()
+    assert len(data["groups"]) == 1
+    assert len(data["groups"][0]["members"]) == 2
+    assert len(data["recentAuthFailures"]) >= 1
+    assert data["recentAuthFailures"][0]["reason"] == "db_passcode_mismatch"
+
+    # Admin changes group passcode directly
+    assert client.post("/admin/api/group/passcode", headers=hdr,
+                       json={"groupCode": "ADM", "passcode": "newpw"}).status_code == 200
+    assert _sync(client, "ADM", "oldpw", "dev1", "SEAN", ts + 20).status_code == 403
+    assert _sync(client, "ADM", "newpw", "dev1", "SEAN", ts + 25).status_code == 200
+
+    # Admin kicks a member
+    assert client.post("/admin/api/member/kick", headers=hdr,
+                       json={"groupCode": "ADM", "deviceId": "dev2"}).status_code == 200
+    ov2 = client.get("/admin/api/overview", headers=hdr).json()
+    assert [m["deviceId"] for m in ov2["groups"][0]["members"]] == ["dev1"]
+
+    # Admin rerolls raid boss
+    rr = client.post("/admin/api/raid/reroll", headers=hdr, json={"groupCode": "ADM"})
+    assert rr.status_code == 200 and rr.json()["bossDex"] > 0

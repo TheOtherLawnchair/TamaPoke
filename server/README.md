@@ -30,6 +30,7 @@ curl http://localhost:8080/health
    - **Server URL:** `https://tamapoke.yourdomain.com`
    - **Group Code:** your private group name (up to 16 chars, e.g. `BROS`)
    - **Group Passcode:** shared secret (up to 32 chars — created automatically on the first board that syncs with a new Group Code, or pinned permanently via `TAMAPOKE_STATIC_GROUPS="MyGroup=MyPasscode"` in `compose.yaml`, which overrides any stored SQLite hash; mismatched boards receive `403`).
+6. *(Optional)* Set `TAMAPOKE_ADMIN_KEY` in `compose.yaml` to unlock the host admin panel at `https://tamapoke.yourdomain.com/admin` (inspect groups/members, kick devices, change passcodes, reroll raids, reset raid cooldowns, cancel stuck trades, and view recent `403` auth failures). Disabled (`404`) when unset.
 
 ## Weekend Raid Window
 
