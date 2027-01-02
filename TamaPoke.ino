@@ -45,7 +45,7 @@
 
 // Version del firmware. Subir este numero en cada release (y manifest.json para
 // el instalador web). Se muestra en la pantalla de ajustes y por serie al arrancar.
-#define FW_VERSION "4.1.4"
+#define FW_VERSION "4.1.5"
 #define PET_CRY_GAP_MS 6000  // minimum time between cries from petting
 
 Arduino_DataBus *bus = new Arduino_ESP32QSPI(
@@ -11040,7 +11040,8 @@ void renderFriends() {
     char sub[40];
     if (socialSyncBusy()) snprintf(sub, sizeof(sub), "%s", T(S_SYNCING));
     else if (gSocial.syncState == SOC_SYNC_ERR_AUTH) snprintf(sub, sizeof(sub), "Group passcode error");
-    else if (gSocial.syncState == SOC_SYNC_ERR_WIFI || gSocial.syncState == SOC_SYNC_ERR_NET)
+    else if (gSocial.syncState == SOC_SYNC_ERR_WIFI) snprintf(sub, sizeof(sub), "Wi-Fi error");
+    else if (gSocial.syncState == SOC_SYNC_ERR_NET)
       snprintf(sub, sizeof(sub), "Group %s (offline)", gSocialCfg.groupCode);
     else snprintf(sub, sizeof(sub), "Group: %s", gSocialCfg.groupCode);
     uiTextFit(UIF_TINY, CX, 76, sub, socialSyncBusy() ? 0x4C98 : UI_TRACK_TEXT, 1, 320);

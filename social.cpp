@@ -37,11 +37,12 @@ static void socialSyncTask(void *) {
     WiFi.begin(gOta.ssid, gOta.pass);
 
     uint32_t t0 = millis();
-    while (WiFi.status() != WL_CONNECTED && (millis() - t0) < SOCIAL_HTTP_TIMEOUT_MS) {
+    while (WiFi.status() != WL_CONNECTED && (millis() - t0) < 10000UL) {
       vTaskDelay(pdMS_TO_TICKS(100));
     }
     if (WiFi.status() != WL_CONNECTED) {
       res = SOC_SYNC_ERR_WIFI;
+      Serial.printf("soc_sync: wifi timeout (%d)\n", (int)WiFi.status());
     } else {
       HTTPClient http;
       http.setConnectTimeout(SOCIAL_HTTP_TIMEOUT_MS);
@@ -72,10 +73,14 @@ static void socialSyncTask(void *) {
           res = SOC_SYNC_OK;
         } else if (code == 403) {
           res = SOC_SYNC_ERR_AUTH;
+          Serial.printf("soc_sync: 403 auth err (%s)\n", gSocUrlBuf);
         } else {
           res = SOC_SYNC_ERR_NET;
+          Serial.printf("soc_sync: http=%d (%s)\n", code, gSocUrlBuf);
         }
         http.end();
+      } else {
+        Serial.printf("soc_sync: begin fail (%s)\n", gSocUrlBuf);
       }
     }
     WiFi.disconnect(true, false);

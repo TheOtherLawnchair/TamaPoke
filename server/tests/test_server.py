@@ -297,3 +297,27 @@ def test_raid_zero_damage_retreat_consumes_attempt_and_cooldown(client):
     assert rA_post["defeated"] is True
     assert rA_post["myDamage"] == 0
     assert rA_post["canClaim"] is False
+
+
+def test_static_group_passcode_override(client, monkeypatch):
+    ts = _tue_noon_ts()
+    # Group initially created in SQLite with an old/mistyped passcode
+    r1 = _sync(client, "Test Squad", "mistyped", "devA", "NEPHEW", ts)
+    assert r1.status_code == 200
+    assert _sync(client, "Test Squad", "pinnedpw", "devB", "SEAN", ts).status_code == 403
+
+    # Pin permanent passcodes via TAMAPOKE_STATIC_GROUPS -> immediately overrides SQLite hash
+    monkeypatch.setenv("TAMAPOKE_STATIC_GROUPS", "Test Squad=pinnedpw; Second Group = alpha123 ")
+    assert _sync(client, "Test Squad", "mistyped", "devA", "NEPHEW", ts + 5).status_code == 403
+    r2 = _sync(client, "Test Squad", "pinnedpw", "devB", "SEAN", ts + 10)
+    assert r2.status_code == 200
+    # Existing members in that group are preserved
+    assert sorted(m["deviceId"] for m in r2.json()["members"]) == ["devA", "devB"]
+
+    # Second pinned group works directly even before any SQLite row existed
+    assert _sync(client, "Second Group", "wrong", "devC", "ALEX", ts + 15).status_code == 403
+    assert _sync(client, "Second Group", "alpha123", "devC", "ALEX", ts + 20).status_code == 200
+
+    # Non-pinned groups still use normal SQLite first-sync auth
+    assert _sync(client, "DYNAMIC", "dyn1", "devD", "PAT", ts + 25).status_code == 200
+    assert _sync(client, "DYNAMIC", "wrong", "devE", "SAM", ts + 30).status_code == 403

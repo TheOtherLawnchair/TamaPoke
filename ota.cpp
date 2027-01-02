@@ -219,8 +219,9 @@ static void handlePortalRoot() {
        "<input id='s' name='ssid' type='text' maxlength='32' required value='";
   h += htmlEscape(gOta.ssid);
   h += "'><label for='p'>Password</label>"
-       "<input id='p' name='pass' type='password' maxlength='64' autocomplete='current-password'>"
-       "<label class='chk'><input type='checkbox' onclick=\"document.getElementById('p').type=this.checked?'text':'password'\"> Show password</label>"
+       "<input id='p' name='pass' type='password' maxlength='64' autocomplete='current-password'";
+  if (gOta.ssid[0]) h += " placeholder='leave blank to keep'";
+  h += "><label class='chk'><input type='checkbox' onclick=\"document.getElementById('p').type=this.checked?'text':'password'\"> Show password</label>"
        "<label class='chk'><input type='checkbox' name='auto' value='1' checked> Auto-update at 3:00 AM (when USB or &ge;25% battery)</label>"
        "<hr style='border:0;border-top:1px solid #e2dcc6;margin:16px 0'>"
        "<p style='margin:0 0 8px'><b>Private Group Relay (optional)</b></p>"
@@ -234,6 +235,7 @@ static void handlePortalRoot() {
   h += htmlEscape(gSocialCfg.groupCode);
   h += "'><label for='gp'>Group Passcode</label>"
        "<input id='gp' name='gpw' type='password' maxlength='32' placeholder='leave blank to keep'>"
+       "<label class='chk'><input type='checkbox' onclick=\"document.getElementById('gp').type=this.checked?'text':'password'\"> Show passcode</label>"
        "<button class='btn' type='submit'>Save Settings</button></form>"
        "<p class='note'>ESP32-S3 supports 2.4 GHz Wi-Fi only.</p>"
        "</div><script>function pick(n){var e=document.getElementById('s');e.value=n;document.getElementById('p').focus();}</script>"
@@ -252,15 +254,20 @@ static void handlePortalSave() {
     sendPortalRedirect();
     return;
   }
-  otaSaveWifi(ssid.c_str(), pass.c_str(), autoOn);
+  const char *useWifiPass = (pass.length() == 0 && strcmp(ssid.c_str(), gOta.ssid) == 0)
+                              ? gOta.pass : pass.c_str();
+  otaSaveWifi(ssid.c_str(), useWifiPass, autoOn);
   String tname = gWeb->arg("tname"); tname.trim();
   if (tname.length() > 0) {
     strncpy(gSocialCfg.pendingPortalTrainer, tname.c_str(), sizeof(gSocialCfg.pendingPortalTrainer) - 1);
     gSocialCfg.pendingPortalTrainer[sizeof(gSocialCfg.pendingPortalTrainer) - 1] = 0;
   }
   String srv = gWeb->arg("srv"); srv.trim();
+  if (srv.length() > 0 && !srv.startsWith("http://") && !srv.startsWith("https://")) {
+    srv = String("https://") + srv;
+  }
   String grp = gWeb->arg("grp"); grp.trim();
-  String gpw = gWeb->arg("gpw");
+  String gpw = gWeb->arg("gpw"); gpw.trim();
   if (srv.length() > 0 && grp.length() > 0) {
     const char *usePw = gpw.length() > 0 ? gpw.c_str() : gSocialCfg.groupPass;
     socialSaveConfig(srv.c_str(), grp.c_str(), usePw);

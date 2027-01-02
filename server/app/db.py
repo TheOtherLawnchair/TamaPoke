@@ -154,6 +154,23 @@ def _hash_passcode(passcode: str, salt_hex: str) -> str:
     return dk.hex()
 
 
+def _parse_static_groups(raw: str) -> Dict[str, str]:
+    """Parse TAMAPOKE_STATIC_GROUPS env var ('Group1=Pass1;Group2=Pass2')."""
+    out: Dict[str, str] = {}
+    if not raw:
+        return out
+    for item in raw.split(";"):
+        item = item.strip()
+        if not item or "=" not in item:
+            continue
+        code, pw = item.split("=", 1)
+        code = code.strip()
+        pw = pw.strip()
+        if code and pw:
+            out[code] = pw
+    return out
+
+
 class RelayDB:
     def __init__(self, db_path: str):
         parent = os.path.dirname(os.path.abspath(db_path))
@@ -173,6 +190,25 @@ class RelayDB:
     def authenticate_or_create_group(
         self, conn: sqlite3.Connection, group_code: str, passcode: str
     ) -> bool:
+        static_groups = _parse_static_groups(os.environ.get("TAMAPOKE_STATIC_GROUPS", ""))
+        if group_code in static_groups:
+            expected = static_groups[group_code]
+            if not hmac.compare_digest(passcode.encode("utf-8"), expected.encode("utf-8")):
+                return False
+            # Keep groups table row present for consistency
+            row = conn.execute(
+                "SELECT 1 FROM groups WHERE group_code = ?",
+                (group_code,),
+            ).fetchone()
+            if row is None:
+                salt = secrets.token_hex(16)
+                h = _hash_passcode(expected, salt)
+                conn.execute(
+                    "INSERT INTO groups (group_code, pass_salt, pass_hash, created_at) VALUES (?, ?, ?, ?)",
+                    (group_code, salt, h, int(time.time())),
+                )
+            return True
+
         row = conn.execute(
             "SELECT pass_salt, pass_hash FROM groups WHERE group_code = ?",
             (group_code,),
